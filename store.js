@@ -102,6 +102,9 @@
 
   function getToken() { return lsGet(LS_TOKEN); }
   function getRepo() { return lsGet(LS_REPO) || `${cfg.owner}/${cfg.dataRepo}`; }
+  // Auf Patricks Server (…/daily/) spricht die App mit dessen Sync-API statt direkt mit GitHub (gleiche Schnittstelle).
+  const ON_SERVER = /^\/daily(\/|$)/.test(location.pathname);
+  function repoUrl() { return ON_SERVER ? `${location.origin}/store/daily` : `https://api.github.com/repos/${getRepo()}`; }
 
   // ---------- Base64 ----------
   function b64encode(str) {
@@ -183,7 +186,7 @@
 
   // ---------- GitHub API ----------
   function gh(method, path, body, accept) {
-    const url = `https://api.github.com/repos/${getRepo()}/contents/${path}` + (method === 'GET' ? `?ref=${cfg.branch}` : '');
+    const url = `${repoUrl()}/contents/${path}` + (method === 'GET' ? `?ref=${cfg.branch}` : '');
     // Abbruch nach einer Minute, damit ein hängendes WLAN (z.B. im Flugzeug) die Synchronisation nicht blockiert
     const ctl = new AbortController();
     setTimeout(() => ctl.abort(), 60000);
@@ -217,7 +220,7 @@
     checkAuth(res);
     if (res.status === 404) {
       // Unterscheiden: Ordner fehlt noch, oder der Token sieht das Repo gar nicht
-      const repo = await fetch(`https://api.github.com/repos/${getRepo()}`, { cache: 'no-store', headers: { 'Authorization': `Bearer ${getToken()}`, 'Accept': 'application/vnd.github+json' } });
+      const repo = await fetch(repoUrl(), { cache: 'no-store', headers: { 'Authorization': `Bearer ${getToken()}`, 'Accept': 'application/vnd.github+json' } });
       if (!repo.ok) throw new Error(ERR.noRepo());
       return {};
     }

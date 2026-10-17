@@ -1214,7 +1214,7 @@
         const f = document.createElement('iframe');
         f.title = 'Reisekarte'; f.allow = 'geolocation';
         // Zeitstempel im Link, damit nie eine alte Version aus dem Zwischenspeicher kommt
-        f.src = (/github\.io$/.test(location.hostname) ? '/reisekarte/' : 'https://patrickhintersberger.github.io/reisekarte/') + '?t=' + Date.now();
+        f.src = (/github\.io$/.test(location.hostname) || /^\/daily(\/|$)/.test(location.pathname) ? '/reisekarte/' : 'https://patrickhintersberger.github.io/reisekarte/') + '?t=' + Date.now();
         $('#travelview').appendChild(f);
       }
     } else if (isMap) { if ($('#mapview').hidden) showMap(); else refreshMap(); }
