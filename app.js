@@ -952,7 +952,7 @@
           <label>Ort (für Vorschläge in der Nähe)</label>
           <div id="bk-loc"></div>
           <div class="hb-f3"><label>Geplant für<input name="plan" type="month" value="${esc(d.plan || '')}"></label>
-            ${b ? `<label>Erledigt am<input name="done" type="date" value="${esc(d.done || '')}"></label>` : ''}</div>
+            <label>Erledigt am<input name="done" type="date" value="${esc(d.done || '')}" max="${todayISO()}"></label></div>
           ${b ? `<input type="hidden" name="photo" value="${esc(d.photo || '')}"><div id="bk-photos"></div>` : ''}
           <div class="hb-f3"><label>Kosten vor Ort (€)<input name="cost" type="number" inputmode="decimal" min="0" value="${esc(d.cost == null ? '' : d.cost)}" placeholder="ohne Anreise"></label>
             <label>Gilt<select name="costPer"><option value="" ${d.costPer !== 'day' ? 'selected' : ''}>einmalig</option><option value="day" ${d.costPer === 'day' ? 'selected' : ''}>pro Tag</option></select></label></div>
@@ -977,7 +977,7 @@
         travel: String(f.get('travel')).trim() === '' ? null : Math.max(0, parseFloat(String(f.get('travel')).replace(',', '.')) || 0), travelNote: String(f.get('travelNote')).trim(),
         dayRate: Math.max(0, parseFloat(String(f.get('dayRate')).replace(',', '.')) || 0) || null };
       if (b) S.saveBucket({ ...b, ...base, title: String(f.get('title')).trim(), done: String(f.get('done') || ''), photo: String(f.get('photo') || '') });
-      else String(f.get('title')).split('\n').map(t => t.replace(/^[-*•\d.)\s]+/, '').trim()).filter(Boolean).forEach((title, i) => S.saveBucket({ ...base, title, done: '', createdAt: Date.now() + i }));
+      else String(f.get('title')).split('\n').map(t => t.replace(/^[-*•\d.)\s]+/, '').trim()).filter(Boolean).forEach((title, i) => S.saveBucket({ ...base, title, done: String(f.get('done') || ''), createdAt: Date.now() + i }));
       closeSettings(); toast('Gespeichert');
     });
   }
@@ -2093,7 +2093,7 @@
     'bk-open': el => openBucket(el.dataset.id),
     'bk-noop': el => { const i = $('input', el); try { if (i && i.showPicker) i.showPicker(); } catch {} },
     'bk-photo-pick': el => { $('#bk-form [name="photo"]').value = el.dataset.id; bkPhotosBox(); },
-    'bk-toggle': el => { const b = S.bucketItem(el.dataset.id); if (b) S.saveBucket({ ...b, done: b.done ? '' : todayISO() }); },
+    'bk-toggle': el => { const b = S.bucketItem(el.dataset.id); if (!b) return; S.saveBucket({ ...b, done: b.done ? '' : todayISO() }); if (!b.done) toast('Erledigt mit heutigem Datum. Tippe auf „Erledigt am“, um es zu ändern.'); },
     'bk-plan-at': el => { const b = S.bucketItem(el.dataset.id); if (!b) return; S.saveBucket({ ...b, plan: el.dataset.plan }); toast('Für ' + bkMonthName(el.dataset.plan) + ' eingeplant'); },
     'bk-plan': el => { const b = S.bucketItem(el.dataset.id); if (!b) return; S.saveBucket({ ...b, plan: todayISO().slice(0, 7) }); toast('Für diesen Monat eingeplant'); },
     'bk-filter': el => { ui.bkFilter = el.dataset.f; render(); },
