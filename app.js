@@ -1939,8 +1939,8 @@
         <section class="set"><h3>Synchronisation</h3>
           <p class="status" data-status="${esc(S.status)}"><i class="sync-dot"></i>${esc(S.statusText || 'Nur auf diesem Gerät gespeichert')}${S.unsynced && S.status !== 'ok' ? ' · Änderungen warten auf Upload' : ''}${S.pendingPhotos ? ` · ${S.pendingPhotos} Bild(er) warten auf Upload` : ''}</p>
           <p class="hint" id="offline-ready"></p>
-          ${S.hasToken() ? `<p class="hint">Verbunden mit <b>${esc(S.repo())}</b>.</p>
-            <div class="row-btns left"><button class="btn ghost" data-act="sync-now">${ms('check')} Jetzt synchronisieren</button><button class="btn ghost danger" data-act="token-clear">Trennen</button></div>`
+          ${S.hasToken() ? `<p class="hint">${S.onServer ? 'Mit deinem Server verbunden (CRM-Login).' : `Verbunden mit <b>${esc(S.repo())}</b>.`}</p>
+            <div class="row-btns left"><button class="btn ghost" data-act="sync-now">${ms('check')} Jetzt synchronisieren</button><button class="btn ghost danger" data-act="token-clear">${S.onServer ? 'Abmelden' : 'Trennen'}</button></div>`
           : `<p class="hint">Damit Einträge und Bilder auf allen Geräten erscheinen und gesichert sind, verbinde die App mit deinem privaten GitHub-Repo <b>${esc(S.repo())}</b>.</p>
             <form id="token-form" class="tplform"><input name="token" type="password" placeholder="GitHub-Token (github_pat_…)" autocomplete="off" required>
               <input name="repo" type="text" value="${esc(S.repo())}" aria-label="Repo"><button class="btn">Verbinden</button></form>
@@ -2167,7 +2167,11 @@
     'tpl-cancel': () => { editTpl = null; ui.built = null; render(); },
     'tpl-delete': el => { if (!confirm('Diese Vorlage löschen?')) return; editTpl = null; S.deleteTemplate(el.dataset.id); ui.built = null; render(); },
     'sync-now': async () => { await S.sync(); if (settingsOpen()) openSettings(); toast(S.statusText); },
-    'token-clear': () => { if (!confirm('Token entfernen? Danach ist Daily auf diesem Gerät gesperrt, bis du dich wieder anmeldest.')) return; S.setToken(null); location.reload(); },
+    'token-clear': async () => {
+      if (!confirm(S.onServer ? 'Abmelden? Danach sind Daily, Fitness und Reisekarte auf diesem Gerät gesperrt, bis du dich wieder anmeldest.' : 'Token entfernen? Danach ist Daily auf diesem Gerät gesperrt, bis du dich wieder anmeldest.')) return;
+      if (S.onServer) await S.logout(); else S.setToken(null);
+      location.reload();
+    },
     export: () => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([S.exportJSON()], { type: 'application/json' }));

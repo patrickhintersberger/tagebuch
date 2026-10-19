@@ -532,6 +532,13 @@
     get unsynced() { return store.dirty.length; },
     hasToken() { return !!getToken(); },
     repo: getRepo,
+    onServer: ON_SERVER,
+    // Auf dem Server: Anmeldung beenden (gilt für Daily, Fitness und Reisekarte auf diesem Gerät)
+    async logout() {
+      const t = getToken();
+      if (ON_SERVER && t) await fetch(`${location.origin}/store/logout`, { method: 'POST', headers: { 'Authorization': `Bearer ${t}` } }).catch(() => {});
+      (ON_SERVER ? ['tb-token', 'rk-token', 'fit-token'] : [LS_TOKEN]).forEach(lsDel);
+    },
     setToken(token, repo) {
       if (token) lsSet(LS_TOKEN, token.replace(/\s+/g, '')); else lsDel(LS_TOKEN);
       if (repo && repo.trim() && repo.trim() !== `${cfg.owner}/${cfg.dataRepo}`) lsSet(LS_REPO, repo.trim()); else lsDel(LS_REPO);
