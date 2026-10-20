@@ -1022,6 +1022,86 @@
           </select></div>`).join('')}</div></details>` : ''}`;
   }
 
+  // ---------- Monatsplanung ----------
+  // Wie das Monatsblatt in Numbers: pro Monat vier Listen (Einnahmen privat, Ausgaben privat, Einnahmen geschäftlich
+  // netto, Ausgaben geschäftlich) mit Name und Betrag, unten rechnet es Gewinn, Steuern und was übrig bleibt.
+  // Daten: fmeta {id: 'mp-YYYY-MM', type: 'mplan', month, lists: {pin, pout, bin, bout: [{n, a (Cent)}]}}.
+  // Ein Monat ohne eigenes Blatt zeigt als Vorlage eine Kopie des letzten Monats davor (sonst die Standard-Ausgaben);
+  // gespeichert wird er mit der ersten Änderung.
+  const MP_LISTS = [['pin', 'Einnahmen privat'], ['pout', 'Ausgaben privat'], ['bin', 'Einnahmen geschäftlich (netto)'], ['bout', 'Ausgaben geschäftlich']];
+  const mpSaved = key => S.fmeta.find(m => m.id === `mp-${key}` && m.type === 'mplan');
+  // u: letzter Monat einer Zeile (aus »), Vorlagen späterer Monate lassen sie weg
+  const mpClone = (lists, key) => Object.fromEntries(MP_LISTS.map(([l]) => [l, ((lists || {})[l] || []).filter(r => !key || !r.u || r.u >= key).map(r => ({ n: r.n, a: r.a, ...(r.u ? { u: r.u } : {}) }))]));
+  function mpSheet(key) {
+    const own = mpSaved(key);
+    if (own) return { saved: true, lists: mpClone(own.lists) };
+    const prev = S.fmeta.filter(m => m.type === 'mplan' && m.month < key).sort((a, b) => b.month.localeCompare(a.month))[0];
+    if (prev) return { saved: false, from: prev.month, lists: mpClone(prev.lists, key) };
+    // erstes Blatt: aus den Standard-Ausgaben (fällige seltene Posten mit ganzem Betrag)
+    const b = budgetEntries().filter(x => dueInMonth(x, key));
+    const pick = gs => b.filter(x => gs.includes(x.g)).sort((x, y) => y.amount - x.amount).map(x => ({ n: x.name, a: x.amount }));
+    return { saved: false, from: null, lists: { pin: pick(['in']), pout: pick(['out', 'save']), bin: [], bout: pick(['biz']) } };
+  }
+  function mpCalc(lists, ts, fixedRate) {
+    const sum = l => (lists[l] || []).reduce((s, r) => s + (r.a || 0), 0);
+    const r = { pin: sum('pin'), pout: sum('pout'), bin: sum('bin'), bout: sum('bout') };
+    r.profit = r.bin - r.bout;
+    if (ts.auto) {
+      const t = taxesFor(Math.max(0, r.profit) * 12, ts);
+      r.tax = t.total / 12; r.rate = t.rate; r.taxes = t;
+    } else { r.tax = Math.max(0, r.profit) * fixedRate; r.rate = fixedRate; }
+    r.afterTax = r.profit - r.tax;
+    r.ust = r.bin * UST_RATE;
+    r.left = r.afterTax + r.pin - r.pout;
+    return r;
+  }
+  const mpLabel = key => `${MONTHS_LONG[+key.slice(5, 7) - 1]}${key.slice(0, 4) !== todayISO().slice(0, 4) ? ` ${key.slice(0, 4)}` : ''}`;
+
+  function planView(counted) {
+    const cur = todayISO().slice(0, 7);
+    const key = ui.mpMonth || addMonthsKey(cur, 1);
+    const fc = loadFc();
+    const ts0 = taxSettings();
+    const rentAuto = budgetEntries().filter(b => b.g === 'in').reduce((s, b) => s + perMonth(b), 0) * 12 || profitLast12(counted).rent;
+    const ts = { ...ts0, mietgewinn: ts0.mietgewinn == null ? rentAuto : ts0.mietgewinn };
+    const sheet = mpSheet(key);
+    const c = mpCalc(sheet.lists, ts, fc.tax / 100);
+    // Monatsleiste: 1 Monat zurück bis 10 Monate voraus, jeweils mit „bleibt“
+    const first = addMonthsKey(cur, -1 + (ui.mpShift || 0));
+    const tabs = Array.from({ length: 12 }, (_, i) => addMonthsKey(first, i)).map(k => {
+      const s = mpSheet(k), r = mpCalc(s.lists, ts, fc.tax / 100);
+      return `<button class="mp-tab${k === key ? ' on' : ''}${s.saved ? '' : ' draft'}" data-fin="mp-month" data-m="${k}" aria-pressed="${k === key}"><span>${mpLabel(k)}</span><b class="${r.left < 0 ? 'neg' : ''}">${eur0(r.left)}</b></button>`;
+    }).join('');
+    const list = ([l, label]) => {
+      const rows = [...sheet.lists[l], ...Array((ui.mpExtra || {})[l] || 0).fill({ n: '', a: 0 })];
+      return `<section class="mp-card mp-${l}" data-l="${l}"><header><h3>${label}</h3><b>${eur(c[l])}</b></header>
+        ${rows.map((r, i) => `<div class="mp-row" data-i="${i}"${r.u ? ` data-u="${r.u}" title="bis ${mpLabel(r.u)}"` : ''}><input type="text" data-mp="n" value="${esc(r.n)}" placeholder="Name" aria-label="${label}: Name">
+          <input type="text" inputmode="decimal" data-mp="a" value="${r.a ? (r.a / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''}" placeholder="0,00" aria-label="${label}: Betrag${r.n ? ` ${esc(r.n)}` : ''}">
+          <button class="mp-x mp-fw" data-fin="mp-forward" title="In die nächsten Monate übernehmen" aria-label="${esc(r.n)} in die nächsten Monate übernehmen">»</button>
+          <button class="mp-x" data-fin="mp-del" aria-label="Zeile ${esc(r.n)} löschen">×</button></div>`).join('')}
+        <button class="mp-add" data-fin="mp-add">＋ Zeile</button></section>`;
+    };
+    const line = (label, v, cls = '') => `<div class="mp-sum-row ${cls}"><span>${label}</span><b class="${v < 0 ? 'neg' : ''}">${eur(v)}</b></div>`;
+    const taxInfo = c.taxes ? `ESt + Soli ${eur0((c.taxes.est + c.taxes.soli + c.taxes.kist) / 12)} · GewSt ${eur0(c.taxes.gewst / 12)} · Ø ${(c.rate * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 })} %` : `${fc.tax} % vom Gewinn`;
+    return `<div class="mp-tabs"><button class="icon-btn" data-fin="mp-shift" data-d="-1" aria-label="Früher">${ms('chevron_left')}</button><div class="mp-tabs-in">${tabs}</div><button class="icon-btn" data-fin="mp-shift" data-d="1" aria-label="Später">${ms('chevron_right')}</button></div>
+      <div class="mp-head"><h2 class="ct-h">${MONTHS_LONG[+key.slice(5, 7) - 1]} ${key.slice(0, 4)}</h2>
+        ${sheet.saved ? `<button class="btn small ghost" data-fin="mp-reset">Neu vom Vormonat</button>` : `<span class="mp-draft">${sheet.from ? `Vorlage: Kopie von ${mpLabel(sheet.from)}` : 'Vorlage aus den Standard-Ausgaben'} – wird mit der ersten Änderung gespeichert</span><button class="btn small" data-fin="mp-keep">So übernehmen</button>`}</div>
+      <div class="mp-grid">${MP_LISTS.map(list).join('')}
+        <section class="mp-card mp-sum"><header><h3>Ergebnis</h3></header>
+          ${line('Einnahmen geschäftlich (netto)', c.bin)}
+          ${line('− Ausgaben geschäftlich', -c.bout)}
+          ${line('Gewinn vor Steuern', c.profit, 'tot')}
+          ${line('− Steuern (Rücklage)', -c.tax)}
+          <small class="mp-note">${taxInfo}</small>
+          ${line('Gewinn nach Steuern', c.afterTax, 'tot')}
+          ${line('+ Einnahmen privat', c.pin)}
+          ${line('− Ausgaben privat', -c.pout)}
+          ${line('Bleibt übrig', c.left, 'big')}
+          <small class="mp-note">Rechnungen brutto ${eur0(c.bin + c.ust)} · davon ${Math.round(UST_RATE * 100)} % USt ${eur0(c.ust)} ans Finanzamt</small>
+        </section></div>
+      <p class="hint">Einfach Zeilen eintragen, ändern oder mit × löschen – Enter im Betrag macht eine neue Zeile. Geschäftliche Einnahmen netto (ohne USt). Ausgaben mit Plus, eine Minus-Zahl zieht ab (z. B. Mieteinnahme in den privaten Ausgaben). Die private Ausschüttung nicht als Einnahme eintragen, der Gewinn nach Steuern zählt schon. Steuern nach Tarif 2026 auf den Gewinn ×12 hochgerechnet (Einstellungen unter Vorschau).</p>`;
+  }
+
   function partView(main, part) {
     const all = enriched();
     const tx = all.filter(t => t.kind !== 'summary');
@@ -1029,13 +1109,19 @@
     const nm = new Set(sums.map(t => t.date.slice(0, 7)));
     const counted = [...sums, ...tx.filter(t => !nm.has(t.date.slice(0, 7)))];
     const index = balanceIndex(tx), meta = acctMeta();
-    const title = part === 'monat' ? 'Aktueller Monat' : 'Vorschau';
-    const sub = part === 'monat' ? 'Standard-Posten abhaken und abgleichen' : 'Kontostand der nächsten Monate, Standard-Ausgaben und was du verdienen musst';
+    const title = part === 'monat' ? 'Aktueller Monat' : part === 'planung' ? 'Monatsplanung' : 'Vorschau';
+    const sub = part === 'monat' ? 'Standard-Posten abhaken und abgleichen' : part === 'planung' ? 'Kunden, Ausgaben und Steuern der nächsten Monate' : 'Kontostand der nächsten Monate, Standard-Ausgaben und was du verdienen musst';
     main.innerHTML = `<div class="page fin">
       <header class="page-head"><div><h1>Finanzen · ${title}</h1><p>${sub}</p></div></header>
       ${ui.msg ? `<p class="fin-msg">${esc(ui.msg)}${ui.undo ? ` <button class="chip" data-fin="undup" data-id="${esc(ui.undo)}">Rückgängig</button>` : ''}</p>` : ''}
-      ${part === 'monat' ? monthView(tx, index, meta) : forecastView(counted, index, meta)}
+      ${part === 'monat' ? monthView(tx, index, meta) : part === 'planung' ? planView(counted) : forecastView(counted, index, meta)}
     </div>`;
+    if (part === 'planung' && ui.mpFocus) {
+      const { l, i, k } = ui.mpFocus;
+      ui.mpFocus = null;
+      const f = main.querySelector(`.mp-card[data-l="${l}"] .mp-row[data-i="${i}"] [data-mp="${k}"]`);
+      if (f) { f.focus(); if (f.select) f.select(); }
+    }
   }
 
   function view(main, part) {
@@ -1138,6 +1224,43 @@
     </div>`;
   }
 
+  // Monatsplanung: das Blatt wird immer komplett aus den Feldern gelesen und gespeichert
+  const mpKey = () => ui.mpMonth || addMonthsKey(todayISO().slice(0, 7), 1);
+  function mpSave() {
+    const lists = {};
+    document.querySelectorAll('.fin .mp-card[data-l]').forEach(card => {
+      lists[card.dataset.l] = [...card.querySelectorAll('.mp-row')].map(r => ({ n: r.querySelector('[data-mp="n"]').value.trim(), a: parseEuro(r.querySelector('[data-mp="a"]').value) || 0, ...(r.dataset.u ? { u: r.dataset.u } : {}) })).filter(r => r.n || r.a);
+    });
+    const key = mpKey();
+    ui.mpExtra = {};
+    S.saveFmeta({ ...(mpSaved(key) || {}), id: `mp-${key}`, type: 'mplan', month: key, lists });
+  }
+  function mpAddRow(l) {
+    const n = document.querySelectorAll(`.fin .mp-card[data-l="${l}"] .mp-row`).length;
+    ui.mpExtra = { ...(ui.mpExtra || {}), [l]: ((ui.mpExtra || {})[l] || 0) + 1 };
+    ui.mpFocus = { l, i: n, k: 'n' };
+    rerender();
+  }
+  document.addEventListener('change', ev => {
+    const el = ev.target;
+    if (!el.dataset || !el.dataset.mp || !el.closest('.fin .mp-card')) return;
+    // erst speichern, wenn der Fokus im nächsten Feld ist; nach dem Neuaufbau dorthin zurück
+    setTimeout(() => {
+      const f = document.activeElement;
+      const row = f && f.closest && f.closest('.mp-row');
+      ui.mpFocus = row && f.dataset.mp ? { l: row.closest('.mp-card').dataset.l, i: row.dataset.i, k: f.dataset.mp } : null;
+      mpSave();
+    });
+  });
+  document.addEventListener('keydown', ev => {
+    const el = ev.target;
+    if (ev.key !== 'Enter' || !el.dataset || el.dataset.mp !== 'a' || !el.closest('.fin .mp-card')) return;
+    ev.preventDefault();
+    const l = el.closest('.mp-card').dataset.l;
+    el.blur(); // speichert die Zeile (change)
+    setTimeout(() => mpAddRow(l), 10);
+  });
+
   // ---------- Bedienung ----------
   function rerender() { const main = $('#main'); if (main && $('.fin', main)) view(main, ui.part); }
   document.addEventListener('click', ev => {
@@ -1180,6 +1303,38 @@
       ui.msg = 'Steuer-Einstellungen gespeichert.';
       S.saveFmeta({ ...(S.fmeta.find(m => m.id === 'tax-settings') || {}), id: 'tax-settings', type: 'setting', auto: v('auto').checked, splitting: v('splitting').checked, kirche: v('kirche').checked,
         hebesatz: Math.max(0, +v('hebesatz').value || 0), mietgewinn: v('mietgewinn').value.trim() ? parseEuro(v('mietgewinn').value) || 0 : null, abzuege: Math.abs(parseEuro(v('abzuege').value) || 0) });
+    }
+    else if (a === 'mp-month') { ui.mpMonth = b.dataset.m; ui.mpExtra = {}; ui.msg = ''; rerender(); }
+    else if (a === 'mp-shift') { ui.mpShift = (ui.mpShift || 0) + 3 * +b.dataset.d; rerender(); }
+    else if (a === 'mp-add') { const l = b.closest('.mp-card').dataset.l; mpAddRow(l); }
+    else if (a === 'mp-del') { const row = b.closest('.mp-row'); row.remove(); mpSave(); }
+    else if (a === 'mp-keep') mpSave();
+    else if (a === 'mp-forward') {
+      // Zeile (gleicher Name) in die folgenden Monate schreiben, z. B. ein Kunde für 7 Monate
+      const row = b.closest('.mp-row'), l = b.closest('.mp-card').dataset.l;
+      const n = row.querySelector('[data-mp="n"]').value.trim(), amt = parseEuro(row.querySelector('[data-mp="a"]').value) || 0;
+      if (!n) { ui.msg = 'Erst einen Namen eintragen.'; rerender(); return; }
+      const cnt = parseInt(prompt(`„${n}“ mit ${eur(amt)} – für wie viele Monate insgesamt (dieser Monat mitgezählt)?`, '7'), 10);
+      if (!cnt || cnt < 1) return;
+      const key = mpKey();
+      const end = addMonthsKey(key, cnt - 1);
+      row.dataset.u = end;
+      mpSave();
+      for (let i = 1; i < cnt; i++) {
+        const k = addMonthsKey(key, i);
+        const sh = mpSheet(k);
+        const rows = sh.lists[l];
+        const hit = rows.find(r => norm(r.n) === norm(n));
+        if (hit) Object.assign(hit, { a: amt, u: end }); else rows.push({ n, a: amt, u: end });
+        S.saveFmeta({ ...(mpSaved(k) || {}), id: `mp-${k}`, type: 'mplan', month: k, lists: sh.lists });
+      }
+      ui.msg = `„${n}“ ${eur(amt)} eingetragen bis ${MONTHS_LONG[+end.slice(5, 7) - 1]} ${end.slice(0, 4)}.`;
+      rerender();
+    }
+    else if (a === 'mp-reset') {
+      const key = mpKey();
+      if (!confirm(`${MONTHS_LONG[+key.slice(5, 7) - 1]} verwerfen und wieder als Kopie des Vormonats anzeigen?`)) return;
+      S.deleteFmeta(`mp-${key}`);
     }
     else if (a === 'fc-mode') { const fc = loadFc(); fc.mode = b.dataset.v; saveFc(fc); rerender(); }
     else if (a === 'budget-add' || a === 'budget-save') {
@@ -1376,5 +1531,5 @@
     }
   });
 
-  window.TB_FINANZEN = { view, CATS, _test: { parseCSV, toCents, toISO, categorize, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth } };
+  window.TB_FINANZEN = { view, CATS, _test: { parseCSV, toCents, toISO, categorize, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth, mpCalc, mpSheet } };
 })();
