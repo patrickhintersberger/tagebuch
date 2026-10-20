@@ -850,3 +850,7 @@ img.missing { opacity: .35; }
 .mp-sum-row b.neg, .mp-sum-row.big b.neg { color: var(--danger); }
 .mp-note { color: var(--ink-3); font-size: 12px; padding: 0 2px 4px; }
 .mp-fw { font-size: 16px; color: var(--accent); }
+.mp-taxset { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 2px 4px; font-size: 13px; }
+.mp-taxset .chip { padding: 4px 10px; font-size: 12.5px; }
+.mp-taxset input { width: 46px; height: 28px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); text-align: right; padding: 0 6px; font-size: 15px; }
+.mp-taxset label.off { opacity: .45; }

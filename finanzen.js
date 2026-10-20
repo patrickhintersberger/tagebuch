@@ -1055,21 +1055,26 @@
     r.left = r.afterTax + r.pin - r.pout;
     return r;
   }
+  // Steuer in der Planung: fester Satz (sicher, Standard 30 %) oder nach Tarif; synchronisiert in fmeta {id: 'mp-settings'}
+  const mpSettings = () => ({ mode: 'fix', rate: 30, ...(S.fmeta.find(m => m.id === 'mp-settings') || {}) });
   const mpLabel = key => `${MONTHS_LONG[+key.slice(5, 7) - 1]}${key.slice(0, 4) !== todayISO().slice(0, 4) ? ` ${key.slice(0, 4)}` : ''}`;
 
   function planView(counted) {
     const cur = todayISO().slice(0, 7);
     const key = ui.mpMonth || addMonthsKey(cur, 1);
-    const fc = loadFc();
     const ts0 = taxSettings();
     const rentAuto = budgetEntries().filter(b => b.g === 'in').reduce((s, b) => s + perMonth(b), 0) * 12 || profitLast12(counted).rent;
     const ts = { ...ts0, mietgewinn: ts0.mietgewinn == null ? rentAuto : ts0.mietgewinn };
     const sheet = mpSheet(key);
-    const c = mpCalc(sheet.lists, ts, fc.tax / 100);
+    const ms0 = mpSettings();
+    const tsP = { ...ts, auto: ms0.mode === 'auto' };
+    const rate = ms0.rate / 100;
+    const c = mpCalc(sheet.lists, tsP, rate);
+    const cT = ms0.mode === 'auto' ? null : mpCalc(sheet.lists, { ...ts, auto: true }, rate); // Vergleich nach Tarif
     // Monatsleiste: 1 Monat zurück bis 10 Monate voraus, jeweils mit „bleibt“
     const first = addMonthsKey(cur, -1 + (ui.mpShift || 0));
     const tabs = Array.from({ length: 12 }, (_, i) => addMonthsKey(first, i)).map(k => {
-      const s = mpSheet(k), r = mpCalc(s.lists, ts, fc.tax / 100);
+      const s = mpSheet(k), r = mpCalc(s.lists, tsP, rate);
       return `<button class="mp-tab${k === key ? ' on' : ''}${s.saved ? '' : ' draft'}" data-fin="mp-month" data-m="${k}" aria-pressed="${k === key}"><span>${mpLabel(k)}</span><b class="${r.left < 0 ? 'neg' : ''}">${eur0(r.left)}</b></button>`;
     }).join('');
     const list = ([l, label]) => {
@@ -1082,7 +1087,12 @@
         <button class="mp-add" data-fin="mp-add">＋ Zeile</button></section>`;
     };
     const line = (label, v, cls = '') => `<div class="mp-sum-row ${cls}"><span>${label}</span><b class="${v < 0 ? 'neg' : ''}">${eur(v)}</b></div>`;
-    const taxInfo = c.taxes ? `ESt + Soli ${eur0((c.taxes.est + c.taxes.soli + c.taxes.kist) / 12)} · GewSt ${eur0(c.taxes.gewst / 12)} · Ø ${(c.rate * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 })} %` : `${fc.tax} % vom Gewinn`;
+    const p1 = v => (v * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 });
+    const taxInfo = c.taxes ? `ESt + Soli ${eur0((c.taxes.est + c.taxes.soli + c.taxes.kist) / 12)} · GewSt ${eur0(c.taxes.gewst / 12)} · Ø ${p1(c.rate)} %`
+      : `${ms0.rate} % vom Gewinn${cT && c.profit > 0 ? ` · nach Tarif ${eur0(cT.tax)} (${p1(cT.tax / c.profit)} %), Puffer ${eur0(c.tax - cT.tax)}` : ''}`;
+    const taxSwitch = `<div class="mp-taxset"><button class="chip" aria-pressed="${ms0.mode === 'fix'}" data-fin="mp-tax" data-v="fix">fester Satz</button>
+      <label class="${ms0.mode === 'fix' ? '' : 'off'}"><input type="text" inputmode="decimal" value="${ms0.rate}" data-fin="mp-rate" aria-label="Steuersatz in Prozent"> %</label>
+      <button class="chip" aria-pressed="${ms0.mode === 'auto'}" data-fin="mp-tax" data-v="auto">nach Tarif</button></div>`;
     return `<div class="mp-tabs"><button class="icon-btn" data-fin="mp-shift" data-d="-1" aria-label="Früher">${ms('chevron_left')}</button><div class="mp-tabs-in">${tabs}</div><button class="icon-btn" data-fin="mp-shift" data-d="1" aria-label="Später">${ms('chevron_right')}</button></div>
       <div class="mp-head"><h2 class="ct-h">${MONTHS_LONG[+key.slice(5, 7) - 1]} ${key.slice(0, 4)}</h2>
         ${sheet.saved ? `<button class="btn small ghost" data-fin="mp-reset">Neu vom Vormonat</button>` : `<span class="mp-draft">${sheet.from ? `Vorlage: Kopie von ${mpLabel(sheet.from)}` : 'Vorlage aus den Standard-Ausgaben'} – wird mit der ersten Änderung gespeichert</span><button class="btn small" data-fin="mp-keep">So übernehmen</button>`}</div>
@@ -1092,14 +1102,14 @@
           ${line('− Ausgaben geschäftlich', -c.bout)}
           ${line('Gewinn vor Steuern', c.profit, 'tot')}
           ${line('− Steuern (Rücklage)', -c.tax || 0)}
-          <small class="mp-note">${taxInfo}</small>
+          ${taxSwitch}<small class="mp-note">${taxInfo}</small>
           ${line('Gewinn nach Steuern', c.afterTax, 'tot')}
           ${line('+ Einnahmen privat', c.pin)}
           ${line('− Ausgaben privat', -c.pout)}
           ${line('Bleibt übrig', c.left, 'big')}
           <small class="mp-note">Rechnungen brutto ${eur0(c.bin + c.ust)} · davon ${Math.round(UST_RATE * 100)} % USt ${eur0(c.ust)} ans Finanzamt</small>
         </section></div>
-      <p class="hint">Einfach Zeilen eintragen, ändern oder mit × löschen – Enter im Betrag macht eine neue Zeile. Geschäftliche Einnahmen netto (ohne USt). Ausgaben mit Plus, eine Minus-Zahl zieht ab (z. B. Mieteinnahme in den privaten Ausgaben). Die private Ausschüttung nicht als Einnahme eintragen, der Gewinn nach Steuern zählt schon. Steuern nach Tarif 2026 auf den Gewinn ×12 hochgerechnet (Einstellungen unter Vorschau).</p>`;
+      <p class="hint">Einfach Zeilen eintragen, ändern oder mit × löschen – Enter im Betrag macht eine neue Zeile. Geschäftliche Einnahmen netto (ohne USt). Ausgaben mit Plus, eine Minus-Zahl zieht ab (z. B. Mieteinnahme in den privaten Ausgaben). Die private Ausschüttung nicht als Einnahme eintragen, der Gewinn nach Steuern zählt schon. Steuern: fester Satz auf den Gewinn des Monats (sicher) oder nach Tarif 2026 auf den Gewinn ×12 hochgerechnet (Einstellungen dazu unter Vorschau).</p>`;
   }
 
   function partView(main, part) {
@@ -1309,6 +1319,7 @@
     else if (a === 'mp-add') { const l = b.closest('.mp-card').dataset.l; mpAddRow(l); }
     else if (a === 'mp-del') { const row = b.closest('.mp-row'); row.remove(); mpSave(); }
     else if (a === 'mp-keep') mpSave();
+    else if (a === 'mp-tax') S.saveFmeta({ ...mpSettings(), id: 'mp-settings', type: 'setting', mode: b.dataset.v });
     else if (a === 'mp-forward') {
       // Zeile (gleicher Name) in die folgenden Monate schreiben, z. B. ein Kunde für 7 Monate
       const row = b.closest('.mp-row'), l = b.closest('.mp-card').dataset.l;
@@ -1507,6 +1518,12 @@
     if (el.dataset.fin === 'mcheck') {
       const id = `mc-${el.dataset.month}-${el.dataset.ref}`;
       S.saveFmeta({ ...(S.fmeta.find(m => m.id === id) || {}), id, type: 'mcheck', month: el.dataset.month, ref: el.dataset.ref, done: el.checked });
+      return;
+    }
+    if (el.dataset.fin === 'mp-rate') {
+      const v = parseFloat(String(el.value).replace(',', '.'));
+      if (Number.isFinite(v) && v >= 0 && v <= 60) S.saveFmeta({ ...mpSettings(), id: 'mp-settings', type: 'setting', mode: 'fix', rate: v });
+      else rerender();
       return;
     }
     if (el.dataset.fin === 'fc-tax') { const fc = loadFc(); fc.tax = Math.min(60, Math.max(0, +el.value || 0)); saveFc(fc); rerender(); return; }
