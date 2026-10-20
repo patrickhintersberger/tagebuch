@@ -1075,7 +1075,7 @@
     const list = ([l, label]) => {
       const rows = [...sheet.lists[l], ...Array((ui.mpExtra || {})[l] || 0).fill({ n: '', a: 0 })];
       return `<section class="mp-card mp-${l}" data-l="${l}"><header><h3>${label}</h3><b>${eur(c[l])}</b></header>
-        ${rows.map((r, i) => `<div class="mp-row" data-i="${i}"${r.u ? ` data-u="${r.u}" title="bis ${mpLabel(r.u)}"` : ''}><input type="text" data-mp="n" value="${esc(r.n)}" placeholder="Name" aria-label="${label}: Name">
+        ${rows.map((r, i) => `<div class="mp-row" data-i="${i}"${r.u ? ` data-u="${r.u}" title="bis ${mpLabel(r.u)}"` : ''}><input type="text" data-mp="n" value="${esc(r.n)}" title="${esc(r.n)}" placeholder="Name" aria-label="${label}: Name">
           <input type="text" inputmode="decimal" data-mp="a" value="${r.a ? (r.a / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''}" placeholder="0,00" aria-label="${label}: Betrag${r.n ? ` ${esc(r.n)}` : ''}">
           <button class="mp-x mp-fw" data-fin="mp-forward" title="In die nächsten Monate übernehmen" aria-label="${esc(r.n)} in die nächsten Monate übernehmen">»</button>
           <button class="mp-x" data-fin="mp-del" aria-label="Zeile ${esc(r.n)} löschen">×</button></div>`).join('')}
@@ -1086,12 +1086,12 @@
     return `<div class="mp-tabs"><button class="icon-btn" data-fin="mp-shift" data-d="-1" aria-label="Früher">${ms('chevron_left')}</button><div class="mp-tabs-in">${tabs}</div><button class="icon-btn" data-fin="mp-shift" data-d="1" aria-label="Später">${ms('chevron_right')}</button></div>
       <div class="mp-head"><h2 class="ct-h">${MONTHS_LONG[+key.slice(5, 7) - 1]} ${key.slice(0, 4)}</h2>
         ${sheet.saved ? `<button class="btn small ghost" data-fin="mp-reset">Neu vom Vormonat</button>` : `<span class="mp-draft">${sheet.from ? `Vorlage: Kopie von ${mpLabel(sheet.from)}` : 'Vorlage aus den Standard-Ausgaben'} – wird mit der ersten Änderung gespeichert</span><button class="btn small" data-fin="mp-keep">So übernehmen</button>`}</div>
-      <div class="mp-grid">${MP_LISTS.map(list).join('')}
+      <div class="mp-grid"><div class="mp-lists">${MP_LISTS.map(list).join('')}</div>
         <section class="mp-card mp-sum"><header><h3>Ergebnis</h3></header>
           ${line('Einnahmen geschäftlich (netto)', c.bin)}
           ${line('− Ausgaben geschäftlich', -c.bout)}
           ${line('Gewinn vor Steuern', c.profit, 'tot')}
-          ${line('− Steuern (Rücklage)', -c.tax)}
+          ${line('− Steuern (Rücklage)', -c.tax || 0)}
           <small class="mp-note">${taxInfo}</small>
           ${line('Gewinn nach Steuern', c.afterTax, 'tot')}
           ${line('+ Einnahmen privat', c.pin)}
