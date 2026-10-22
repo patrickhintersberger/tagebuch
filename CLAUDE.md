@@ -1,0 +1,22 @@
+# Daily / Tagebuch
+
+Persönliche PWA (Vanilla-JS, kein Build): Tagebuch im Diarium-Stil, Gewohnheiten, Checklisten, Finanzen (inkl. Monatsplanung), Länderzähler; die Reisekarte (`../Google Maps`) ist unter `/reisekarte/` eingebunden. Lokale Notizen zur Bedienung: `README.md`.
+
+## Wo es läuft (zwei Versionen)
+- Branch `server` (aktuell ausgecheckt, Hauptversion): https://crm.mountainmediaonline.de/daily/, liefert der Container mm-mcp aus; Login mit CRM-Zugang; Sync gegen die Sync-API (`/store/…`) des eigenen Servers.
+- Branch `main`: alte GitHub-Pages-Version (Repo `patrickhintersberger/tagebuch`), synchronisiert direkt mit GitHub per Token. Läuft laut MCP-Server/PLAN.md parallel als Übergangsphase; Änderungen gehören auf `server`.
+
+## Lokal / Deploy
+- Starten: `python3 -m http.server 8770 --directory Tagebuch` im Ordner `~/Claude` (oder `.claude/launch.json` „daily“) → http://localhost:8770 (Sync funktioniert lokal nur eingeschränkt).
+- Deploy: auf `server` committen, dann aus `~/Claude/MCP-Server`: `scripts/deploy.sh --apps` (nimmt den Branch `server` per git archive; Ordner `_*`, `tools`, `docs` bleiben draußen). NIE parallel zu anderen Deploys auf dem 1-Kern-VPS: Sessions mergen nur, EINE deployt am Ende. Notfall: `~/Claude/RUNBOOK.md`.
+- Neue Dateien in `SHELL` von `sw.js` eintragen und `CACHE` hochzählen, sonst bleibt die alte Version im Handy. Neue Material-Icons zusätzlich in `index.html` bei `icon_names=` (alphabetisch).
+
+## Daten
+- Maßgeblich: SQLite `apps.db` im Docker-Volume `mcp-data` auf dem VPS (Backups in `/data/backups`, Spiegel nachts in das private Repo `tagebuch-daten`: `data/<Jahr>.json`, `photos/`, `thumbs/`). Claude greift über die MCP-Tools `daily_*` zu (Server `mm-apps`).
+- Auf dem Gerät: IndexedDB. Zusammenführung pro Eintrag nach `updatedAt`, Löschungen bleiben als Markierung.
+- `_daten/` (nicht im Git): lokale Importquellen (Finanzguru-Export, Numbers-Jahresübersichten, Vermögen, `identitaet/`). Nicht committen, keine Inhalte in Antworten ausbreiten.
+- Freigaben (zeitlich begrenzte, verschlüsselte Reisetage) landen im Repo `freigaben` (`~/Claude/Freigaben`).
+
+## Stolperfallen
+- Zwei Branches mit gleichem Code-Ursprung: Änderungen für die Live-App immer auf `server`. Vorlagen/Finanzlogik ändern ggf. auch die MCP-Tools in `../MCP-Server/src` (z. B. `daily/finance.ts`).
+- Monatsplanung hat kein MCP-Tool zum Schreiben (Daten in `fmeta` `mp-YYYY-MM`).
