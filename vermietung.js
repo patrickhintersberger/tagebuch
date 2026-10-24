@@ -3,10 +3,10 @@
 // den Bankbuchungen, umlagefähige Kosten je Jahr (auch aus Bankbuchungen) mit Umlageschlüssel, Prognose der Vorauszahlung
 // und die Nebenkostenabrechnung als Druckansicht (PDF über „Drucken“).
 // Daten in fmeta (alle Beträge in Cent, synchronisiert wie die übrigen Finanz-Einstellungen):
-//   {type: 'robj', name, addr, area (m² gesamt), units, persons, loans: [IDs der Kredite aus der Finanzen-App]}                       Immobilie
+//   {type: 'robj', name, addr, area (m² gesamt), units, persons, loans: [IDs der Kredite aus der Finanzen-App], afa (Cent/Jahr)}                       Immobilie
 //   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
 //   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, pct (davon umlagefähig, %), tx: [...], note, est}
-//   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days}               Absender der Abrechnung
+//   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days, taxRate}             Absender der Abrechnung
 //   {id: 'vm-hidden', type: 'rhide', tx: [...]}                                         ausgeblendete Mieteingänge
 (function () {
   if (window.TB_GESPERRT) return; // ohne Anmeldung startet nichts (sperre.js)
@@ -169,17 +169,32 @@
     const loans = (o.loans || []).map(id => loansAll().find(l => l.id === id)).filter(Boolean).map(loanNow);
     const zins = loans.reduce((s2, x) => s2 + x.zins, 0), tilg = loans.reduce((s2, x) => s2 + x.tilg, 0);
     const result = rent - cost - zins - tilg;
-    return { rent, cost, loans, zins, tilg, result, profit: result + tilg };
+    // Grobe Steuer (keine Steuerberatung): Einkünfte aus Vermietung = Miete − Kosten − Zinsen − AfA (Abschreibung);
+    // Tilgung ist nicht absetzbar. Mal persönlichem Steuersatz (Einstellung, Standard 42 %). Negativ = Ersparnis.
+    const afa = Math.round((o.afa || 0) / 12);
+    const vv = rent - cost - zins - afa;
+    const rate = taxRate();
+    const tax = Math.round(vv * rate / 100);
+    return { rent, cost, loans, zins, tilg, result, profit: result + tilg, afa, vv, rate, tax, after: result - tax };
   }
+  const taxRate = () => { const r = settings().taxRate; return r == null || r === '' ? 42 : +r; };
   function resultHtml(o) {
     const r = monthResult(o);
     const line = (label, v, cls = '') => `<div class="ms-row ${cls}"><span>${label}</span><b class="${v < 0 ? 'neg' : ''}">${eur(v)}</b></div>`;
-    return `<details class="vm-result"${ui.resOpen.has(o.id) ? ' open' : ''} data-id="${esc(o.id)}"><summary><span>Am Monatsende</span><b class="${r.result < 0 ? 'neg' : 'pos'}">${r.result >= 0 ? '+' : ''}${eur(r.result)}</b><small>ohne Tilgung ${r.profit >= 0 ? '+' : ''}${eur(r.profit)}</small></summary>
+    const sg = v => `${v >= 0 ? '+' : ''}${eur(v)}`;
+    return `<details class="vm-result"${ui.resOpen.has(o.id) ? ' open' : ''} data-id="${esc(o.id)}"><summary><span>Am Monatsende</span><b class="${r.result < 0 ? 'neg' : 'pos'}">${sg(r.result)}</b><small>nach Steuern ≈ ${sg(r.after)} · ohne Tilgung ${sg(r.profit)}</small></summary>
       ${line('Warmmiete', r.rent)}
       ${line('Kosten der Immobilie (alle, ÷ 12)', -r.cost)}
       ${r.loans.map(x => line(`${esc(x.l.name)}: Zinsen`, -x.zins) + line(`${esc(x.l.name)}: Tilgung`, -x.tilg)).join('') || `<p class="hint">Kein Kredit verknüpft – unter „Ändern“ den Kredit aus der Finanzen-App auswählen.</p>`}
-      ${line('Bleibt am Monatsende', r.result, 'tot')}
-      ${r.tilg ? `<p class="hint">Die Tilgung (${eur(r.tilg)}) ist kein Verlust, sondern baut Vermögen auf. Ohne Tilgung bleiben ${eur(r.profit)} im Monat.</p>` : ''}
+      ${line('Bleibt am Monatsende (vor Steuern)', r.result, 'tot')}
+      <h4 class="vm-h4">Steuer grob geschätzt</h4>
+      ${line('Einkünfte aus Vermietung (Miete − Kosten − Zinsen' + (r.afa ? ' − AfA' : '') + ')', r.vv)}
+      ${r.afa ? `<div class="ms-row"><span>davon Abschreibung (AfA) ${eur(o.afa)} im Jahr</span><b>${eur(-r.afa)}</b></div>` : ''}
+      ${line(r.tax >= 0 ? `Steuer darauf (${pctTxt(r.rate)})` : `Steuerersparnis (${pctTxt(r.rate)})`, -r.tax)}
+      ${line('Bleibt nach Steuern ungefähr', r.after, 'tot')}
+      <form class="vm-taxrate" data-vm-form="taxrate"><label>Dein Steuersatz <input name="rate" inputmode="decimal" value="${esc(String(r.rate).replace('.', ','))}"> %</label><button class="btn ghost small">Übernehmen</button></form>
+      <p class="hint">Nur ein grober Rahmen, keine Steuerberatung: Zinsen und alle Kosten sind bei vermieteten Immobilien absetzbar, die Tilgung nicht. ${r.afa ? '' : 'Die Abschreibung (meist 2 % vom Gebäudewert pro Jahr, ohne Grundstück) senkt die Steuer zusätzlich – unter „Ändern“ bei der Immobilie eintragen. '}Ist das Ergebnis negativ, sparst du die Steuer bei deinem übrigen Einkommen.</p>
+      ${r.tilg ? `<p class="hint">Die Tilgung (${eur(r.tilg)}) ist kein Verlust, sondern baut Vermögen auf. Ohne Tilgung bleiben vor Steuern ${eur(r.profit)} im Monat.</p>` : ''}
       <p class="hint">Kosten: neuester Jahreswert je Kostenart unter „Kosten“, auch die nicht umlagefähigen. Zinsen nach Restschuld heute.</p>
     </details>`;
   }
@@ -290,6 +305,7 @@
         <label>Wohnfläche gesamt (m²)<input name="area" inputmode="decimal" placeholder="nur bei mehreren Mietern nötig" value="${v.area ? esc(String(v.area).replace('.', ',')) : ''}"></label>
         <label>Einheiten<input name="units" inputmode="numeric" placeholder="1" value="${esc(v.units || '')}"></label>
         <label>Personen gesamt<input name="persons" inputmode="numeric" placeholder="nur bei mehreren Mietern nötig" value="${esc(v.persons || '')}"></label>
+        <label>Abschreibung (AfA) pro Jahr<input name="afa" inputmode="decimal" placeholder="z. B. 2 % vom Gebäudewert" value="${de(v.afa)}"></label>
         <div class="wide vm-loans"><span>Kredit(e) dieser Immobilie (aus der Finanzen-App, Bereich Kredite)</span>
           ${loansAll().map(l => `<label class="vm-check"><input type="checkbox" name="loan" value="${esc(l.id)}"${(v.loans || []).includes(l.id) ? ' checked' : ''}> ${esc(l.name)} <small>Rate ${eur(l.payment)}</small></label>`).join('') || '<small>Noch keine Kredite mit Tilgungsplan in der Finanzen-App.</small>'}</div>
       </div>
@@ -336,13 +352,13 @@
     const now = all.flatMap(o => current(o).map(t => ({ o, t, s: stepAt(t, iso) || steps(t)[0] })));
     const sum = k => now.reduce((s, x) => s + (x.s ? (k === 'warm' ? warm(x.s) : x.s[k] || 0) : 0), 0);
     const saldo = now.reduce((s, x) => s + payGrid(x.t, y).saldo, 0);
-    const res = all.reduce((s, o) => s + monthResult(o).result, 0);
+    const res = all.reduce((s, o) => s + monthResult(o).result, 0), resAfter = all.reduce((s, o) => s + monthResult(o).after, 0);
     const f = ui.form || {};
     const kpis = all.length ? `<section class="fin-kpis vm-kpis">
         <div><span>Warmmiete im Monat</span><b>${eur(sum('warm'))}</b><small>alle Mieter zusammen</small></div>
         <div><span>Davon Kaltmiete</span><b class="ok">${eur(sum('cold'))}</b><small>deine Mieteinnahme</small></div>
         <div><span>Davon Nebenkosten</span><b>${eur(sum('nk'))}</b><small>Vorauszahlungen</small></div>
-        <div><span>Am Monatsende</span><b class="${res < 0 ? 'bad' : 'ok'}">${res >= 0 ? '+' : ''}${eur(res)}</b><small>nach Kosten und Kreditraten</small></div>
+        <div><span>Am Monatsende</span><b class="${res < 0 ? 'bad' : 'ok'}">${res >= 0 ? '+' : ''}${eur(res)}</b><small>nach Kosten und Kreditraten · nach Steuern ≈ ${resAfter >= 0 ? '+' : ''}${eur(resAfter)}</small></div>
         <div><span>Mietkonto ${y}</span><b class="${saldo < 0 ? 'bad' : 'ok'}">${eur(saldo)}</b><small>${saldo < 0 ? 'Rückstand bis heute' : 'alles bezahlt bis heute'}</small></div>
       </section>` : '';
     const objHtml = o => {
@@ -582,7 +598,7 @@
     main.innerHTML = part === 'uebersicht'
       ? `<div class="page vm-page"><header class="page-head"><div><h1>Vermietung</h1><p>Was gerade gilt: Kaltmiete, Nebenkosten, Warmmiete je Mieter</p></div></header>${overview()}</div>`
       : `<div class="page vm-page"><header class="page-head"><div><h1>${esc(o.name)}</h1><p>${esc(o.addr ? o.addr + ' · ' : '')}${SUB_HINT[ui.sub]}</p></div></header>
-        ${subTabs()}${ui.sub === 'zahlungen' ? payments() : ui.sub === 'kosten' ? costView() : settleView()}</div>`;
+        ${resultHtml(o)}${subTabs()}${ui.sub === 'zahlungen' ? payments() : ui.sub === 'kosten' ? costView() : settleView()}</div>`;
     main.querySelectorAll('[data-vm-form]').forEach(f => [...f.elements].forEach(el => {
       const k = fkey(f) + ':' + el.name + (el.type === 'checkbox' ? ':' + el.value : '');
       if (!el.name || !(k in keep)) return;
@@ -706,7 +722,7 @@
     const kind = f.dataset.vmForm, id = f.dataset.id;
     if (kind === 'obj') {
       const old = id ? obj(id) : null;
-      const o = save({ ...(old || { type: 'robj' }), name: v('name'), addr: v('addr'), area: parseNum(v('area')), units: parseNum(v('units')), persons: parseNum(v('persons')), loans: [...f.querySelectorAll('[name="loan"]:checked')].map(x => x.value) });
+      const o = save({ ...(old || { type: 'robj' }), name: v('name'), addr: v('addr'), area: parseNum(v('area')), units: parseNum(v('units')), persons: parseNum(v('persons')), loans: [...f.querySelectorAll('[name="loan"]:checked')].map(x => x.value), afa: parseEuro(v('afa')) || 0 });
       ui.obj = o.id; lsSet('vm-obj', o.id); ui.form = null; toast('Immobilie gespeichert.');
     } else if (kind === 'ten') {
       const old = id ? ten(id) : null;
@@ -732,6 +748,10 @@
       const pct = v('pct') === '' ? 100 : Math.min(100, Math.max(0, Number(v('pct').replace(',', '.').replace('%', '')) || 0));
       save({ ...(old || { type: 'rcost', obj: o.id, year: ui.costYear, tx: [] }), name: v('name'), amount, per, raw: Math.abs(raw), key: v('key') || 'direct', umlage: pct > 0, pct, note: v('note'), est: false });
       ui.costEdit = null; toast(`${v('name')}: ${eur(amount)} im Jahr${pct < 100 ? `, davon ${pctTxt(pct)} umlagefähig` : ''} = ${eur(Math.round(amount * pct / 100 / 12))} im Monat für den Mieter.`);
+    } else if (kind === 'taxrate') {
+      const r = Number(v('rate').replace(',', '.').replace('%', ''));
+      if (!Number.isFinite(r) || r < 0 || r > 60) { toast('Bitte einen Steuersatz zwischen 0 und 60 % eintragen.'); return; }
+      save({ ...settings(), id: 'vm-settings', type: 'rset', taxRate: r }); toast(`Steuersatz ${pctTxt(r)} übernommen.`);
     } else if (kind === 'cost-q') { ui.costQ = v('q'); rerender(); }
     else if (kind === 'settings') {
       save({ ...settings(), id: 'vm-settings', type: 'rset', landlord: v('landlord'), laddr: v('laddr'), place: v('place'), iban: v('iban').toUpperCase(), days: parseNum(v('days')) || 30 });

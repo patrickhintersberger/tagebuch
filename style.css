@@ -1119,6 +1119,10 @@ img.missing { opacity: .35; }
 .vm-result summary b.pos { color: var(--ok); } .vm-result summary b.neg { color: var(--danger); }
 .vm-result summary small { color: var(--ink-3); font-weight: 400; }
 .vm-result .ms-row { font-size: 14px; }
+.vm-h4 { font-size: 14px; margin: 12px 0 2px; }
+.vm-taxrate { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; font-size: 14px; }
+.vm-taxrate input { width: 64px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; text-align: right; }
+.vm-page > .vm-result { background: var(--surface); box-shadow: var(--shadow); margin-bottom: 12px; padding: 12px 16px; }
 .vm-loans { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-2); }
 .vm-loans small { color: var(--ink-3); }
 .vm-lsmall { display: block; font-size: 10.5px; color: #666; }
