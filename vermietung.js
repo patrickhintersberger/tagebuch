@@ -381,6 +381,8 @@
         <label>Gilt ab<input name="from" type="date" required value="${next}"></label>
         <label>Kaltmiete<input name="cold" inputmode="decimal" required value="${de(s.cold)}"></label>
         <label>Nebenkosten-Vorauszahlung<input name="nk" inputmode="decimal" required value="${de(s.nk)}"></label>
+        <label>Art<select name="why"><option value="">Anpassung (z. B. Nebenkosten)</option><option value="raise">Mieterhöhung</option></select></label>
+        <label>Brief / Dokument (Drive-Link, optional)<input name="doc" type="url" inputmode="url" placeholder="https://drive.google.com/…"></label>
       </div>
       <div class="row-btns left"><button class="btn small">Speichern</button><button type="button" class="btn ghost small" data-vm="form-close">Abbrechen</button></div></form>`;
   }
@@ -462,7 +464,7 @@
             <span class="vm-paid ${paid ? 'ok' : 'miss'}">${ms(paid ? 'check_circle' : 'schedule')} Miete ${MONTHS_LONG[m - 1]} ${paid ? 'eingegangen' : thisM.istSum ? `teilweise (${eur(thisM.istSum)})` : 'noch offen'}</span></div>
           ${s ? `<div class="vm-rent"><div><span>Kaltmiete</span><b>${eur(s.cold)}</b></div><div><span>Nebenkosten</span><b>${eur(s.nk)}</b></div><div><span>Warmmiete</span><b>${eur(warm(s))}</b></div><div><span>gilt seit</span><b>${fmt(s.from)}</b></div></div>` : '<p class="hint">Noch keine Miete eingetragen.</p>'}
           ${t.fcHide ? '' : forecastHtml(t, true)}
-          ${st.length > 1 ? `<details class="vm-hist"><summary>Mietverlauf (${st.length})</summary>${st.slice().reverse().map((x, i) => `<div class="ms-row"><span>ab ${fmt(x.from)}</span><span>${stepLine(x)}</span><button class="icon-btn" data-vm="step-del" data-id="${esc(t.id)}" data-from="${esc(x.from)}" aria-label="Eintrag löschen" title="Eintrag löschen"${st.length === 1 ? ' hidden' : ''}>${ms('close')}</button></div>`).join('')}</details>` : ''}
+          ${st.length > 1 ? `<details class="vm-hist"><summary>Mietverlauf (${st.length})</summary>${st.slice().reverse().map((x, i) => `<div class="ms-row"><span>ab ${fmt(x.from)}${x.raise ? ' <small class="fin-tag">Mieterhöhung</small>' : ''}${x.doc ? ` <a class="chip vm-doc" href="${esc(x.doc)}" target="_blank" rel="noopener">${ms('description')} Brief</a>` : ''}</span><span>${stepLine(x)}</span><button class="icon-btn" data-vm="step-del" data-id="${esc(t.id)}" data-from="${esc(x.from)}" aria-label="Eintrag löschen" title="Eintrag löschen"${st.length === 1 ? ' hidden' : ''}>${ms('close')}</button></div>`).join('')}</details>` : ''}
           ${f.kind === 'step' && f.id === t.id ? stepForm(t) : ''}
           <div class="row-btns left">
             <button class="btn small" data-vm="print" data-id="${esc(t.id)}" data-y="${y - 1}">${ms('description')} Abrechnung ${y - 1}</button>
@@ -927,7 +929,10 @@
     } else if (kind === 'step') {
       const t = ten(id), cold = parseEuro(v('cold')), nk = parseEuro(v('nk')), from = v('from');
       if (!t || cold == null || nk == null || !from) { toast('Bitte Datum, Kaltmiete und Vorauszahlung eintragen.'); return; }
-      save({ ...t, steps: [...(t.steps || []).filter(s => s.from !== from), { from, cold, nk }] });
+      if (v('doc') && !/^https:\/\//i.test(v('doc'))) { toast('Der Link muss mit https:// beginnen (Drive: Teilen → Link kopieren).'); return; }
+      // Mieterhöhung (raise) und Brief-Link (doc) bleiben am Schritt; die nächste mögliche Erhöhung rechnet ab hier
+      const prev = (t.steps || []).find(s => s.from === from) || {};
+      save({ ...t, steps: [...(t.steps || []).filter(s => s.from !== from), { ...prev, from, cold, nk, ...(v('why') === 'raise' ? { raise: true } : {}), ...(v('doc') ? { doc: v('doc') } : {}) }] });
       ui.form = null; toast(`Ab ${fmt(from)}: Warmmiete ${eur(cold + nk)}.`);
     } else if (kind === 'cost') {
       const raw = parseEuro(v('amount')), per = v('per') || 'year', o = curObj();

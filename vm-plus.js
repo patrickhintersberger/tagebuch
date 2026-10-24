@@ -37,8 +37,9 @@
     const { steps, stepAt, todayISO } = A();
     const sts = steps(t);
     if (!sts.length) return null;
+    // letzte Erhöhung: Änderung der Kaltmiete oder ein als Mieterhöhung markierter Schritt (auch nachgetragen)
     let last = t.start || sts[0].from;
-    for (let i = 1; i < sts.length; i++) if ((sts[i].cold || 0) !== (sts[i - 1].cold || 0)) last = sts[i].from;
+    for (let i = 0; i < sts.length; i++) if (sts[i].raise || (i > 0 && (sts[i].cold || 0) !== (sts[i - 1].cold || 0))) last = sts[i].from > last ? sts[i].from : last;
     const today = todayISO();
     const askFrom = addMonths(last, 12);
     const askDate = askFrom > today ? askFrom : today;
@@ -212,6 +213,13 @@
           <label>Neue Kaltmiete für den Brief<input name="cold" inputmode="decimal" value="${de(rs.cold || (r.plus ? r.max : ''))}"></label>
           <label>Begründung<select name="why"><option value="mietspiegel">Mietspiegel</option><option value="vergleich">Drei Vergleichswohnungen</option><option value="gutachten">Gutachten</option></select></label>
           <div class="row-btns left"><button class="btn ghost small" name="save" value="1">Übernehmen</button><button class="btn small" name="letter" value="1">${ms('description')} Brief erstellen</button></div></form>
+        <h4 class="vm-h4">Bisherige Mieterhöhungen</h4>
+        ${steps(t).filter((x, i, a) => x.raise || (i > 0 && (x.cold || 0) !== (a[i - 1].cold || 0))).reverse().map(x => `<div class="ms-row"><span>ab ${fmt(x.from)} · kalt ${eur(x.cold)}</span><span>${x.doc ? linkBtn(x.doc, 'Brief') : `<button class="chip" data-vp="raise-doc" data-id="${esc(t.id)}" data-from="${esc(x.from)}">${ms('link')} Brief verlinken</button>`}</span></div>`).join('') || '<p class="hint">Noch keine eingetragen.</p>'}
+        <form class="vm-grid vp-form" data-vp-form="raise-add" data-id="${esc(t.id)}">
+          <label>Mieterhöhung nachtragen: gilt ab<input name="from" type="date" required value="${esc((st.raiseDoc && st.raiseDoc.id === t.id && st.raiseDoc.from) || '')}"></label>
+          <label>Neue Kaltmiete<input name="cold" inputmode="decimal" placeholder="leer = Kaltmiete an dem Tag" value="${esc(st.raiseDoc && st.raiseDoc.id === t.id ? de((stepAt(t, st.raiseDoc.from) || {}).cold) : '')}"></label>
+          <label>Brief / Zustimmung (Drive-Link)<input name="doc" type="url" inputmode="url" placeholder="https://drive.google.com/…"></label>
+          <button class="btn ghost small">Speichern</button></form>
         <p class="hint">Vereinfacht nach § 558 BGB, keine Rechtsberatung. Gilt nicht bei Staffel- oder Indexmiete. Ob deine Gemeinde unter die 15-%-Grenze fällt, steht in der bayerischen Mieterschutzverordnung.</p>` : ''}
       ${showIn ? `<details class="vp-details"${inDone < MOVEIN.length ? ' open' : ''}><summary>${ms('login')} Einzug-Checkliste (${inDone}/${MOVEIN.length})</summary>${checklist('movein', MOVEIN, t.movein)}</details>` : ''}
       ${showOut ? `<details class="vp-details" open><summary>${ms('logout')} Auszug-Checkliste (${outDone}/${MOVEOUT.length})</summary>${checklist('moveout', MOVEOUT, t.moveout)}</details>`
@@ -394,6 +402,7 @@
     else if (a === 'meter-del') { if (confirm('Zählerstand löschen?')) S.deleteFmeta(id); }
     else if (a === 'rep-del') { if (confirm('Reparatur löschen?')) S.deleteFmeta(id); }
     else if (a === 'doc-del') { const t = ten(id); if (t) save({ ...t, docs: (t.docs || []).filter((_, i) => i !== +b.dataset.i) }); }
+    else if (a === 'raise-doc') { st.raiseDoc = { id, from: b.dataset.from }; rerender(); const f = document.querySelector(`[data-vp-form="raise-add"][data-id="${id}"] [name="doc"]`); if (f) { f.scrollIntoView({ block: 'center' }); f.focus(); } }
     else if (a === 'av-year') { st.avYear = +b.dataset.y; rerender(); }
     else if (a === 'av-print') { ui.print = { plus: true, kind: 'av', obj: id, y: +b.dataset.y }; window.scrollTo(0, 0); document.getElementById('main').scrollTop = 0; render(); }
     void obj;
@@ -444,6 +453,17 @@
         if (cold <= (r.cur.cold || 0)) { toast('Die neue Miete muss höher sein als die jetzige.'); return; }
         ui.print = { plus: true, kind: 'raise', id, cold, why: v('why') }; window.scrollTo(0, 0); document.getElementById('main').scrollTop = 0; render();
       } else toast('Übernommen.');
+    } else if (kind === 'raise-add') {
+      const t = ten(id); if (!t) return;
+      const from = v('from'), doc = v('doc');
+      if (!from) { toast('Bitte das Datum eintragen, ab dem die neue Miete gilt.'); return; }
+      if (doc && !httpsOk(doc)) { toast('Der Link muss mit https:// beginnen (Drive: Teilen → Link kopieren).'); return; }
+      const { stepAt, steps } = A(), base = stepAt(t, from) || steps(t)[0] || {};
+      const prev = (t.steps || []).find(x => x.from === from) || {};
+      const cold = v('cold') ? parseEuro(v('cold')) : base.cold;
+      if (cold == null) { toast('Bitte die neue Kaltmiete eintragen.'); return; }
+      save({ ...t, steps: [...(t.steps || []).filter(x => x.from !== from), { ...prev, from, cold, nk: prev.nk != null ? prev.nk : base.nk || 0, raise: true, ...(doc ? { doc } : {}) }] });
+      st.raiseDoc = null; toast(`Mieterhöhung ab ${A().fmt(from)} eingetragen${doc ? ' mit Brief' : ''}.`);
     } else if (kind === 'rep') {
       const amount = parseEuro(v('amount'));
       if (!v('what') || amount == null) { toast('Bitte „Was“ und die Kosten eintragen.'); return; }
