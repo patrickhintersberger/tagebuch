@@ -1113,6 +1113,8 @@ img.missing { opacity: .35; }
 .vm-doc { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
 .vm-assign .vm-hide { width: 34px; height: 34px; }
 .vm-hidden-row { opacity: .6; }
+.vm-lsmall { display: block; font-size: 10.5px; color: #666; }
+.vm-table tbody th small.neg { color: var(--danger); }
 .vm-resize { display: none; }
 @media (min-width: 900px) {
   .vm-app .nav { width: var(--vm-nav, 232px); }

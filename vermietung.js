@@ -5,7 +5,7 @@
 // Daten in fmeta (alle Beträge in Cent, synchronisiert wie die übrigen Finanz-Einstellungen):
 //   {type: 'robj', name, addr, area (m² gesamt), units, persons}                       Immobilie
 //   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
-//   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, tx: [...], note, est}
+//   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, pct (davon umlagefähig, %), tx: [...], note, est}
 //   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days}               Absender der Abrechnung
 //   {id: 'vm-hidden', type: 'rhide', tx: [...]}                                         ausgeblendete Mieteingänge
 (function () {
@@ -54,6 +54,10 @@
   const costs = (oid, year) => S.fmeta.filter(m => m.type === 'rcost' && m.obj === oid && (year == null || m.year === year))
     .sort((a, b) => (a.umlage === false) - (b.umlage === false) || (a.name || '').localeCompare(b.name || ''));
   const settings = () => S.fmeta.find(m => m.id === 'vm-settings') || {};
+  // Umlagefähiger Teil einer Kostenart: z. B. Hausgeld nur zu 70 % (Rest = Verwaltung, Rücklage …). pct fehlt = 100 %.
+  const pctOf = c => c.umlage === false ? 0 : c.pct == null ? 100 : +c.pct;
+  const ulAmt = c => Math.round((c.amount || 0) * pctOf(c) / 100);
+  const pctTxt = p => String(p).replace('.', ',') + ' %';
   const save = m => S.saveFmeta(m);
 
   // ---------- Mietverlauf ----------
@@ -99,9 +103,9 @@
   function settle(t, y) {
     const o = obj(t.obj) || {};
     const d = daysIn(t, y), yd = yearDays(y), tf = d / yd;
-    const lines = costs(o.id, y).filter(c => c.umlage !== false).map(c => {
+    const lines = costs(o.id, y).filter(c => pctOf(c) > 0).map(c => {
       const ks = keyShare(c.key, t, o), share = ks * tf;
-      return { c, ks, tf, share, amt: Math.round((c.amount || 0) * share) };
+      return { c, ks, tf, share, base: ulAmt(c), amt: Math.round(ulAmt(c) * share) };
     });
     const total = lines.reduce((s, l) => s + l.amt, 0);
     const months = [];
@@ -117,10 +121,10 @@
   function forecast(t, upto) {
     const o = obj(t.obj) || {};
     const by = {};
-    for (const c of costs(o.id).filter(c => c.umlage !== false && (!upto || c.year <= upto))) {
+    for (const c of costs(o.id).filter(c => pctOf(c) > 0 && (!upto || c.year <= upto))) {
       const k = fold(c.name);
       const e = by[k] = by[k] || {};
-      (e[c.year] = e[c.year] || { name: c.name, year: c.year, amount: 0, key: c.key, est: true }).amount += c.amount || 0;
+      (e[c.year] = e[c.year] || { name: c.name, year: c.year, amount: 0, key: c.key, est: true }).amount += ulAmt(c);
       if (!c.est) e[c.year].est = false;
     }
     const items = Object.values(by).map(e => e[Math.max(...Object.keys(e).map(Number))]);
@@ -202,16 +206,16 @@
   }
 
   const COST_NAMES = ['Grundsteuer', 'Wasser / Abwasser', 'Müllabfuhr', 'Gebäudeversicherung', 'Haftpflichtversicherung', 'Schornsteinfeger', 'Allgemeinstrom',
-    'Heizung / Warmwasser', 'Wartung Heizung', 'Gartenpflege', 'Hausmeister', 'Winterdienst', 'Straßenreinigung', 'Hausgeld (umlagefähiger Anteil)', 'Rauchmelder-Wartung'];
+    'Heizung / Warmwasser', 'Wartung Heizung', 'Gartenpflege', 'Hausmeister', 'Winterdienst', 'Straßenreinigung', 'Hausgeld', 'Rauchmelder-Wartung'];
   const GUESS = [[/grundsteuer/, 'Grundsteuer'], [/schornstein|kaminkehr|kaminfeger/, 'Schornsteinfeger'], [/abwasser|kanal|wasser|stadtwerk/, 'Wasser / Abwasser'],
     [/muell|abfall|entsorg/, 'Müllabfuhr'], [/wohngebaeude|gebaeudevers/, 'Gebäudeversicherung'], [/haftpflicht/, 'Haftpflichtversicherung'],
-    [/hausgeld|weg\b|verwaltung/, 'Hausgeld (umlagefähiger Anteil)'], [/heizoel|fernwaerme|erdgas|\bgas\b/, 'Heizung / Warmwasser'], [/wartung/, 'Wartung Heizung'],
+    [/hausgeld|weg\b|verwaltung/, 'Hausgeld'], [/heizoel|fernwaerme|erdgas|\bgas\b/, 'Heizung / Warmwasser'], [/wartung/, 'Wartung Heizung'],
     [/rauchmelder/, 'Rauchmelder-Wartung'], [/garten/, 'Gartenpflege'], [/hausmeister/, 'Hausmeister'], [/winterdienst|schnee/, 'Winterdienst'], [/strom/, 'Allgemeinstrom'],
     [/gemeinde|stadtkasse|stadt /, 'Grundsteuer'], [/versicherung|allianz|ergo|huk|provinzial|vkb|gothaer/, 'Gebäudeversicherung']];
   const COST_CATS = ['Kredit + Hausgeld', 'Monatliche Zahlungen Haus', 'Haus (Sonderzahlungen etc)', 'Versicherungen'];
   const guessName = x => { const h = fold(txText(x)); const g = GUESS.find(([re]) => re.test(h)); return g ? g[1] : ''; };
   function costCandidates(y) {
-    const used = new Set(S.fmeta.filter(m => m.type === 'rcost').flatMap(c => c.tx || []));
+    const used = new Set([...S.fmeta.filter(m => m.type === 'rcost').flatMap(c => c.tx || []), ...hiddenTx()]);
     const q = fold(ui.costQ);
     return bank().filter(x => x.amount < 0 && x.date.startsWith(String(y)) && !used.has(x.id)
       && (q ? fold(txText(x) + ' ' + (x.cat || '')).includes(q) : (COST_CATS.includes(x.cat) || guessName(x))))
@@ -379,30 +383,30 @@
     const y = ui.costYear;
     const years = [...new Set([THIS_YEAR + 1, THIS_YEAR, THIS_YEAR - 1, THIS_YEAR - 2, ...costs(o.id).map(c => c.year)])].sort((a, b) => b - a);
     const list = costs(o.id, y);
-    const ul = list.filter(c => c.umlage !== false), nul = list.filter(c => c.umlage === false);
-    const tot = l => l.reduce((s, c) => s + (c.amount || 0), 0);
+    const totUl = list.reduce((s2, c) => s2 + ulAmt(c), 0), totNul = list.reduce((s2, c) => s2 + (c.amount || 0) - ulAmt(c), 0);
     const prev = costs(o.id, y - 1);
     const ed = ui.costEdit ? list.find(c => c.id === ui.costEdit) : null;
-    const v = ed || { key: 'direct', per: 'year', umlage: true };
+    const v = ed || { key: 'direct', per: 'year', umlage: true, pct: 100 };
     const raw = ed ? (ed.raw != null ? ed.raw : ed.amount) : null;
     const cand = costCandidates(y);
-    const row = c => `<tr${c.umlage === false ? ' class="vm-off"' : ''}><th>${esc(c.name)}${c.est ? ' <small>Schätzung</small>' : ''}${c.note ? `<small>${esc(c.note)}</small>` : ''}</th><td>${eur(c.amount)}</td><td>${eur(Math.round((c.amount || 0) / 12))}</td><td>${esc(KEYS[c.key] || KEYS.direct)}</td><td>${(c.tx || []).length ? `${ms('link')} ${(c.tx || []).length}` : 'von Hand'}</td>
+    const hide = hiddenTx(), hidC = bank().filter(x => x.amount < 0 && hide.has(x.id) && x.date.startsWith(String(y)));
+    const row = c => `<tr${pctOf(c) === 0 ? ' class="vm-off"' : ''}><th>${esc(c.name)}${c.est ? ' <small>Schätzung</small>' : ''}${c.note ? `<small>${esc(c.note)}</small>` : ''}${/hausgeld/i.test(c.name) && pctOf(c) === 100 ? '<small class="neg">Hausgeld ist meist nur teilweise umlagefähig – Anteil eintragen (✎)</small>' : ''}</th><td>${eur(c.amount)}</td><td>${pctOf(c) === 100 ? '100 %' : `${pctTxt(pctOf(c))} = ${eur(ulAmt(c))}`}</td><td>${eur(Math.round(ulAmt(c) / 12))}</td><td>${esc(KEYS[c.key] || KEYS.direct)}</td><td>${(c.tx || []).length ? `${ms('link')} ${(c.tx || []).length}` : 'von Hand'}</td>
       <td class="vm-act"><button class="icon-btn" data-vm="cost-edit" data-id="${esc(c.id)}" aria-label="Ändern">${ms('edit')}</button><button class="icon-btn" data-vm="cost-del" data-id="${esc(c.id)}" aria-label="Löschen">${ms('delete')}</button></td></tr>`;
     return `${yearChips(years, y, 'cost-year')}
       <section class="fin-kpis vm-kpis">
-        <div><span>Umlagefähige Kosten ${y}</span><b>${eur(tot(ul))}</b><small>gehen in die Abrechnung</small></div>
-        <div><span>Pro Monat</span><b>${eur(Math.round(tot(ul) / 12))}</b><small>auf 12 Monate verteilt</small></div>
-        <div><span>Nicht umlagefähig</span><b>${eur(tot(nul))}</b><small>trägst du selbst</small></div>
+        <div><span>Umlagefähige Kosten ${y}</span><b>${eur(totUl)}</b><small>gehen in die Abrechnung</small></div>
+        <div><span>Pro Monat</span><b>${eur(Math.round(totUl / 12))}</b><small>auf 12 Monate verteilt</small></div>
+        <div><span>Nicht umlagefähig</span><b>${eur(totNul)}</b><small>trägst du selbst</small></div>
       </section>
       ${current(o).map(t => `<section class="set vm-fc-box"><h3>Reicht die Vorauszahlung von ${esc(t.name)}?</h3>${forecastHtml(t)}<p class="hint">Gerechnet mit dem neuesten Wert jeder Kostenart (auch aus Vorjahren, falls für ${THIS_YEAR} noch nichts da ist), dem Umlageschlüssel und geteilt durch 12.</p></section>`).join('')}
       <section class="set"><h3>Kosten ${y} – ${esc(o.name)}</h3>
-        ${list.length ? `<div class="ct-table fin-table vm-table"><table><thead><tr><th>Kostenart</th><th>Im Jahr</th><th>Pro Monat</th><th>Schlüssel</th><th>Quelle</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody>
-          <tfoot><tr class="tot"><th>Umlagefähig gesamt</th><td>${eur(tot(ul))}</td><td>${eur(Math.round(tot(ul) / 12))}</td><td colspan="3"></td></tr></tfoot></table></div>`
+        ${list.length ? `<div class="ct-table fin-table vm-table"><table><thead><tr><th>Kostenart</th><th>Im Jahr</th><th>Umlagefähig</th><th>Pro Monat (umlagef.)</th><th>Schlüssel</th><th>Quelle</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody>
+          <tfoot><tr class="tot"><th>Umlagefähig gesamt</th><td></td><td>${eur(totUl)}</td><td>${eur(Math.round(totUl / 12))}</td><td colspan="3"></td></tr></tfoot></table></div>`
           : `<p class="hint">Für ${y} noch keine Kosten.${prev.length ? '' : ' Unten eintragen oder aus Bankbuchungen übernehmen.'}</p>`}
         ${prev.length && !list.length ? `<div class="row-btns left"><button class="chip" data-vm="cost-copy">${ms('content_copy')} ${prev.length} Kostenarten aus ${y - 1} als Schätzung übernehmen</button></div>` : ''}
       </section>
       <section class="set" id="vm-cost-form"><h3>${ed ? `„${esc(ed.name)}“ ändern` : 'Kosten eintragen'}</h3>
-        <p class="hint">Z. B. Schornsteinfeger 120,00 € im Jahr – die App rechnet es auf den Monat um. Mehrere Rechnungen derselben Art (z. B. Wasser je Quartal) einfach unter dem gleichen Namen eintragen, sie werden zusammengezählt.</p>
+        <p class="hint">Z. B. Schornsteinfeger 120,00 € im Jahr – die App rechnet es auf den Monat um. Beim Hausgeld den ganzen Betrag eintragen und bei „Davon umlagefähig“ den Anteil laut Hausgeldabrechnung (z. B. 65 %); Verwaltung und Rücklage trägst du selbst. Mehrere Rechnungen derselben Art (z. B. Wasser je Quartal) einfach unter dem gleichen Namen eintragen, sie werden zusammengezählt.</p>
         <datalist id="vm-cost-names">${COST_NAMES.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
         <form class="vm-grid" data-vm-form="cost"${ed ? ` data-id="${esc(ed.id)}"` : ''}>
           <label>Kostenart<input name="name" list="vm-cost-names" required value="${esc(v.name)}" placeholder="z. B. Grundsteuer"></label>
@@ -410,15 +414,17 @@
           <label>Betrag gilt<select name="per">${[['year', 'für das ganze Jahr'], ['quarter', 'pro Quartal (×4)'], ['month', 'pro Monat (×12)']].map(([k, l]) => `<option value="${k}"${(v.per || 'year') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
           <label>Umlageschlüssel<select name="key">${Object.entries(KEYS).map(([k, l]) => `<option value="${k}"${(v.key || 'direct') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
           <label>Notiz<input name="note" value="${esc(v.note)}" placeholder="optional, z. B. Rechnung vom …"></label>
-          <label class="vm-check"><input type="checkbox" name="umlage"${v.umlage !== false ? ' checked' : ''}> umlagefähig (geht in die Abrechnung)</label>
+          <label>Davon umlagefähig (%)<input name="pct" inputmode="decimal" value="${esc(String(pctOf(v)).replace('.', ','))}" placeholder="100" title="z. B. Hausgeld: umlagefähiger Anteil laut Hausgeldabrechnung, 0 = trägst du ganz selbst"></label>
           <div class="row-btns left wide"><button class="btn small">${ed ? 'Speichern' : 'Hinzufügen'}</button>${ed ? '<button type="button" class="btn ghost small" data-vm="cost-cancel">Abbrechen</button>' : ''}</div>
         </form></section>
       <section class="set"><h3>Aus Bankbuchungen ${y} übernehmen</h3>
-        <p class="hint">Vorschläge: Abbuchungen, die nach Grundsteuer, Wasser, Müll, Versicherung, Hausgeld, Schornsteinfeger usw. aussehen. Andere findest du über die Suche.</p>
+        <p class="hint">Vorschläge: Abbuchungen, die nach Grundsteuer, Wasser, Müll, Versicherung, Hausgeld, Schornsteinfeger usw. aussehen. Andere findest du über die Suche. Was nicht dazugehört, mit ✕ ausblenden.</p>
         <form class="vm-search" data-vm-form="cost-q"><input name="q" type="search" placeholder="Buchung suchen, z. B. Gemeinde" value="${esc(ui.costQ)}"><button class="btn ghost small">Suchen</button></form>
         ${cand.map(x => { const g = guessName(x); return `<div class="ms-row vm-assign"><span>${fmt(x.date)} · ${esc(txLabel(x))}<small>${esc(x.cat || '')}</small></span><b class="neg">${eur(x.amount)}</b>
           <select data-tx="${esc(x.id)}" aria-label="Kostenart wählen"><option value="new:${esc(g || 'Sonstige Betriebskosten')}">Neu: ${esc(g || 'Sonstige Betriebskosten')}</option>${list.map(c => `<option value="${esc(c.id)}"${g && fold(c.name) === fold(g) ? ' selected' : ''}>zu „${esc(c.name)}“ addieren</option>`).join('')}</select>
-          <button class="chip" data-vm="cost-take" data-tx="${esc(x.id)}">Übernehmen</button></div>`; }).join('') || '<p class="hint">Keine passenden Buchungen gefunden.</p>'}
+          <button class="chip" data-vm="cost-take" data-tx="${esc(x.id)}">Übernehmen</button><button class="icon-btn vm-hide" data-vm="pay-hide" data-tx="${esc(x.id)}" title="Ausblenden – gehört nicht zu den Nebenkosten" aria-label="Ausblenden">${ms('close')}</button></div>`; }).join('') || '<p class="hint">Keine passenden Buchungen gefunden.</p>'}
+        ${hidC.length ? `<div class="row-btns left"><button class="chip" data-vm="cost-show-hidden">${ui.showHiddenCost ? 'Ausgeblendete verbergen' : `Ausgeblendete zeigen (${hidC.length})`}</button></div>` : ''}
+        ${ui.showHiddenCost ? hidC.map(x => `<div class="ms-row vm-assign vm-hidden-row"><span>${fmt(x.date)} · ${esc(txLabel(x))}</span><b class="neg">${eur(x.amount)}</b><button class="chip" data-vm="pay-unhide" data-tx="${esc(x.id)}">Wieder zeigen</button></div>`).join('') : ''}
       </section>`;
   }
 
@@ -475,7 +481,7 @@
         <p>Mietobjekt: ${esc(o.name)}${o.addr ? `, ${esc(o.addr)}` : ''}<br>Abrechnungszeitraum: ${fmt(r.from)} bis ${fmt(r.to)} (${r.d} Tage)</p>
         <p>Guten Tag ${esc(t.name)},<br>hiermit erhalten Sie die Abrechnung der Betriebskosten für ${r.y}.</p>
         <table class="vm-ltable"><thead><tr><th>Kostenart</th><th>Gesamtkosten</th><th>Umlageschlüssel</th><th>Ihr Anteil</th><th>Betrag</th></tr></thead><tbody>
-          ${r.lines.map(l => `<tr><td>${esc(l.c.name)}</td><td>${eur(l.c.amount)}</td><td>${esc(keyText(l.c.key, t, o))}</td><td>${shareTxt(l)}</td><td>${eur(l.amt)}</td></tr>`).join('') || '<tr><td colspan="5">Keine umlagefähigen Kosten erfasst.</td></tr>'}
+          ${r.lines.map(l => `<tr><td>${esc(l.c.name)}</td><td>${eur(l.base)}${pctOf(l.c) < 100 ? `<small class="vm-lsmall">${pctTxt(pctOf(l.c))} von ${eur(l.c.amount)}</small>` : ''}</td><td>${esc(keyText(l.c.key, t, o))}</td><td>${shareTxt(l)}</td><td>${eur(l.amt)}</td></tr>`).join('') || '<tr><td colspan="5">Keine umlagefähigen Kosten erfasst.</td></tr>'}
         </tbody><tfoot>
           <tr><td colspan="4">Ihre Betriebskosten ${r.y}</td><td>${eur(r.total)}</td></tr>
           <tr><td colspan="4">abzüglich Ihrer Vorauszahlungen (${r.months.length} Monate${new Set(r.months.map(x => x.nk)).size === 1 && r.months.length ? ` × ${eur(r.months[0].nk)}` : ''})</td><td>− ${eur(r.pre)}</td></tr>
@@ -598,12 +604,13 @@
     else if (a === 'pay-hide-all') { const l = unassigned(+b.dataset.y); setHidden([...hiddenTx(), ...l.map(x => x.id)]); toast(`${l.length} Buchungen ausgeblendet.`); }
     else if (a === 'pay-unhide') { const h = hiddenTx(); h.delete(b.dataset.tx); setHidden([...h]); }
     else if (a === 'pay-show-hidden') { ui.showHidden = !ui.showHidden; rerender(); }
+    else if (a === 'cost-show-hidden') { ui.showHiddenCost = !ui.showHiddenCost; rerender(); }
     else if (a === 'cost-edit') { ui.costEdit = id; rerender(); const f = $('#vm-cost-form'); if (f) f.scrollIntoView({ block: 'start' }); }
     else if (a === 'cost-cancel') { ui.costEdit = null; rerender(); }
     else if (a === 'cost-del') { const c = S.fmeta.find(m => m.id === id); if (c && confirm(`„${c.name}“ (${eur(c.amount)}) löschen?`)) { S.deleteFmeta(id); if (ui.costEdit === id) ui.costEdit = null; } }
     else if (a === 'cost-copy') {
       const o = curObj(), y = ui.costYear;
-      costs(o.id, y - 1).forEach(c => save({ type: 'rcost', obj: o.id, year: y, name: c.name, amount: c.amount, per: c.per, raw: c.raw, key: c.key, umlage: c.umlage, note: c.note, tx: [], est: true }));
+      costs(o.id, y - 1).forEach(c => save({ type: 'rcost', obj: o.id, year: y, name: c.name, amount: c.amount, per: c.per, raw: c.raw, key: c.key, umlage: c.umlage, pct: c.pct, note: c.note, tx: [], est: true }));
       toast(`Kosten aus ${y - 1} als Schätzung übernommen – mit den echten Rechnungen ersetzen, sobald sie da sind.`);
     } else if (a === 'cost-take') {
       const sel = b.parentElement.querySelector('select'), x = bank().find(t => t.id === b.dataset.tx), o = curObj();
@@ -670,8 +677,9 @@
       if (raw == null || !o) { toast('Bitte einen Betrag eintragen.'); return; }
       const amount = Math.abs(raw) * (per === 'month' ? 12 : per === 'quarter' ? 4 : 1);
       const old = id ? S.fmeta.find(m => m.id === id) : null;
-      save({ ...(old || { type: 'rcost', obj: o.id, year: ui.costYear, tx: [] }), name: v('name'), amount, per, raw: Math.abs(raw), key: v('key') || 'direct', umlage: f.elements.umlage.checked, note: v('note'), est: false });
-      ui.costEdit = null; toast(`${v('name')}: ${eur(amount)} im Jahr = ${eur(Math.round(amount / 12))} im Monat.`);
+      const pct = v('pct') === '' ? 100 : Math.min(100, Math.max(0, Number(v('pct').replace(',', '.').replace('%', '')) || 0));
+      save({ ...(old || { type: 'rcost', obj: o.id, year: ui.costYear, tx: [] }), name: v('name'), amount, per, raw: Math.abs(raw), key: v('key') || 'direct', umlage: pct > 0, pct, note: v('note'), est: false });
+      ui.costEdit = null; toast(`${v('name')}: ${eur(amount)} im Jahr${pct < 100 ? `, davon ${pctTxt(pct)} umlagefähig` : ''} = ${eur(Math.round(amount * pct / 100 / 12))} im Monat für den Mieter.`);
     } else if (kind === 'cost-q') { ui.costQ = v('q'); rerender(); }
     else if (kind === 'settings') {
       save({ ...settings(), id: 'vm-settings', type: 'rset', landlord: v('landlord'), laddr: v('laddr'), place: v('place'), iban: v('iban').toUpperCase(), days: parseNum(v('days')) || 30 });
