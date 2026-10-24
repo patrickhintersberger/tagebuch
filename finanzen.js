@@ -956,10 +956,15 @@
   // Vermögen (grün), offene Rechnungen (orange). Konto → Block: fmeta acct.blk ('p' privat, 'b' geschäftlich,
   // 'r' Rücklagen), sonst nach dem Namen geraten. Offene Rechnungen und „Noch zu schreiben“ (netto) von Hand:
   // fmeta {id: 'ms-open', type: 'mopen', inv, todo: [{n, a (Cent)}]}, gelten über den Monat hinaus, bis sie gelöscht werden.
-  const BIZ_ACC = /commerz|amex|american express|finom|geschäft|business/i;
-  const SAVE_ACC = /spar|depot|invest|generation|spaß|spass|immo|rücklag|weiterbild|spende|tagesgeld|steuer/i;
+  // Bankabruf schreibt Umlaute aus („KlassikGeschaeftskonto“), Finanzguru nicht
+  const BIZ_ACC = /commerz|amex|american express|gesch(ä|ae)ft|business/i;
+  const SAVE_ACC = /spar|depot|invest|generation|spaß|spass|immo|rücklag|ruecklag|weiterbild|spende|tagesgeld|steuer/i;
   const MS_BLOCKS = [['p', 'Privat'], ['b', 'Geschäftlich'], ['r', 'Rücklagen & Vermögen']];
-  const acctBlock = (acc, meta) => (meta[acc] && meta[acc].blk) || (LOAN_ACC.test(acc) || SAVE_ACC.test(acc) ? 'r' : BIZ_ACC.test(acc) ? 'b' : 'p');
+  const acctBlock = (acc, meta) => {
+    if (meta[acc] && meta[acc].blk) return meta[acc].blk;
+    const name = `${acc} ${(meta[acc] && meta[acc].label) || ''}`;
+    return LOAN_ACC.test(name) ? 'r' : BIZ_ACC.test(name) ? 'b' : SAVE_ACC.test(name) ? 'r' : 'p';
+  };
   const msOpen = () => { const m = S.fmeta.find(x => x.id === 'ms-open') || {}; return { inv: m.inv || [], todo: m.todo || [] }; };
   const MS_LISTS = [['inv', 'Offene Rechnungen'], ['todo', 'Noch zu schreiben']];
 
@@ -1008,7 +1013,8 @@
     const today = todayISO();
     const key = today.slice(0, 7);
     const { items, inMonth } = monthStatus(key, tx);
-    const w = worthAt(index, today, meta);
+    // letzter bekannter Kontostand, auch wenn die Bank schon mit späterem Datum gebucht hat (z. B. Amex-Abbuchung)
+    const w = worthAt(index, '9999-12-31', meta);
     const last = inMonth.reduce((m, t) => (t.date > m ? t.date : m), '');
     const lastAny = tx.reduce((m, t) => (t.date > m ? t.date : m), '');
     // offen: nicht abgehakte Posten; bei variablen nur der noch nicht verbrauchte Rest
