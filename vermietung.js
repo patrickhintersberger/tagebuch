@@ -214,9 +214,13 @@
   }
 
   // ---------- Zustand der Ansicht ----------
-  const PARTS = ['uebersicht', 'zahlungen', 'kosten', 'abrechnung'];
-  let part = PARTS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (PARTS.includes(lsGet('vm-part')) ? lsGet('vm-part') : 'uebersicht');
-  const ui = { obj: lsGet('vm-obj') || '', payYear: THIS_YEAR, costYear: THIS_YEAR - 1, setYear: THIS_YEAR - 1, form: null, costQ: '', print: null, printAdj: null, costEdit: null };
+  // Bereiche: Übersicht (alle Immobilien) oder eine Immobilie mit den Reitern Zahlungen, Kosten, Abrechnung.
+  // Adresse: #uebersicht bzw. #objekt-<id>
+  const SUBS = ['zahlungen', 'kosten', 'abrechnung'];
+  const fromHash = () => { const h = location.hash.slice(1); return h.startsWith('objekt-') ? { part: 'objekt', obj: h.slice(7) } : h === 'uebersicht' ? { part: 'uebersicht' } : null; };
+  const start = fromHash() || (lsGet('vm-part') === 'objekt' ? { part: 'objekt', obj: lsGet('vm-obj') || '' } : { part: 'uebersicht' });
+  let part = start.part;
+  const ui = { obj: start.obj || lsGet('vm-obj') || '', sub: SUBS.includes(lsGet('vm-sub')) ? lsGet('vm-sub') : 'zahlungen', fold: new Set((lsGet('vm-fold') || '').split(',').filter(Boolean)), payYear: THIS_YEAR, costYear: THIS_YEAR - 1, setYear: THIS_YEAR - 1, form: null, costQ: '', print: null, printAdj: null, costEdit: null };
   const curObj = () => { const all = objs(); return all.find(o => o.id === ui.obj) || all[0] || null; };
 
   function toast(msg) {
@@ -225,11 +229,8 @@
   }
 
   // ---------- Bausteine ----------
-  const objTabs = () => {
-    const all = objs(), o = curObj();
-    if (all.length < 2) return '';
-    return `<div class="chips vm-tabs">${all.map(x => `<button class="chip" data-vm="obj" data-id="${esc(x.id)}" aria-pressed="${o && x.id === o.id}">${ms('home')} ${esc(x.name)}</button>`).join('')}</div>`;
-  };
+  const SUB_LABEL = { zahlungen: ['payments', 'Zahlungen'], kosten: ['receipt_long', 'Kosten'], abrechnung: ['description', 'Abrechnung'] };
+  const subTabs = () => `<div class="vm-subtabs" role="tablist">${SUBS.map(k => `<button role="tab" data-vm="sub" data-s="${k}" aria-selected="${ui.sub === k}">${ms(SUB_LABEL[k][0])} ${SUB_LABEL[k][1]}</button>`).join('')}</div>`;
   const yearChips = (years, cur, act) => `<div class="chips vm-years">${years.map(y => `<button class="chip" data-vm="${act}" data-y="${y}" aria-pressed="${y === cur}">${y}</button>`).join('')}</div>`;
   const stepLine = s => `Kalt ${eur(s.cold)} + Nebenkosten ${eur(s.nk)} = <b>Warm ${eur(warm(s))}</b>`;
 
@@ -296,6 +297,7 @@
     const objHtml = o => {
       if (f.kind === 'obj' && f.id === o.id) return objForm(o);
       const cur = current(o), old = tens(o.id).filter(t => !cur.includes(t));
+      const folded = ui.fold.has(o.id) && !(f.obj === o.id || (f.id && (ten(f.id) || {}).obj === o.id));
       const tenHtml = t => {
         if (f.kind === 'ten' && f.id === t.id) return tenForm(t, o.id);
         const s = stepAt(t, iso) || steps(t)[0];
@@ -314,14 +316,16 @@
             <button class="chip" data-vm="step-new" data-id="${esc(t.id)}">${ms('trending_up')} Miete ändern</button>
             ${t.doc ? `<a class="chip vm-doc" href="${esc(t.doc)}" target="_blank" rel="noopener">${ms('description')} Mietvertrag</a>` : `<button class="chip" data-vm="ten-edit" data-id="${esc(t.id)}" data-focus="doc">${ms('link')} Mietvertrag verlinken</button>`}
             <button class="chip" data-vm="ten-edit" data-id="${esc(t.id)}">${ms('edit')} Mieter</button>
-            <button class="chip" data-vm="go-pay" data-id="${esc(o.id)}">${ms('payments')} Zahlungen</button>
+            <button class="chip" data-vm="go-obj" data-id="${esc(o.id)}" data-s="zahlungen">${ms('payments')} Zahlungen</button>
           </div></div>`;
       };
-      return `<section class="set vm-obj">
-        <header class="vm-obj-head"><div><h3>${ms('home')} ${esc(o.name)}</h3>${o.addr ? `<small>${esc(o.addr)}</small>` : ''}</div><button class="chip" data-vm="obj-edit" data-id="${esc(o.id)}">${ms('edit')} Ändern</button></header>
-        ${cur.map(tenHtml).join('') || '<p class="hint">Gerade kein Mieter eingetragen.</p>'}
+      const sumWarm = cur.reduce((s2, t) => s2 + warm(stepAt(t, iso) || steps(t)[0]), 0);
+      return `<section class="set vm-obj${folded ? ' folded' : ''}">
+        <header class="vm-obj-head"><button class="vm-fold" data-vm="fold" data-id="${esc(o.id)}" aria-expanded="${!folded}">${ms('expand_more')}<span><h3>${ms('home')} ${esc(o.name)}</h3><small>${esc([o.addr, cur.map(t => t.name).join(', '), folded && sumWarm ? `Warmmiete ${eur(sumWarm)}` : ''].filter(Boolean).join(' · '))}</small></span></button>
+          <div class="row-btns"><button class="chip" data-vm="go-obj" data-id="${esc(o.id)}">${ms('chevron_right')} Öffnen</button><button class="chip" data-vm="obj-edit" data-id="${esc(o.id)}">${ms('edit')} Ändern</button></div></header>
+        ${folded ? '' : `${cur.map(tenHtml).join('') || '<p class="hint">Gerade kein Mieter eingetragen.</p>'}
         ${old.length ? `<details class="vm-hist"><summary>Frühere Mieter (${old.length})</summary>${old.map(tenHtml).join('')}</details>` : ''}
-        ${f.kind === 'ten' && !f.id && f.obj === o.id ? tenForm(null, o.id) : `<div class="row-btns left"><button class="chip" data-vm="ten-new" data-id="${esc(o.id)}">${ms('person_add')} Mieter anlegen</button></div>`}
+        ${f.kind === 'ten' && !f.id && f.obj === o.id ? tenForm(null, o.id) : `<div class="row-btns left"><button class="chip" data-vm="ten-new" data-id="${esc(o.id)}">${ms('person_add')} Mieter anlegen</button></div>`}`}
       </section>`;
     };
     return `${kpis}
@@ -339,7 +343,7 @@
     const list = tens(o.id).filter(t => daysIn(t, y) > 0);
     const allTens = tens();
     const un = unassigned(y);
-    return `${objTabs()}${yearChips(years, y, 'pay-year')}
+    return `${yearChips(years, y, 'pay-year')}
       ${list.map(t => {
         const g = payGrid(t, y);
         const pays = paysOf(t).filter(x => payMonth(x).y === y);
@@ -376,7 +380,7 @@
     const cand = costCandidates(y);
     const row = c => `<tr${c.umlage === false ? ' class="vm-off"' : ''}><th>${esc(c.name)}${c.est ? ' <small>Schätzung</small>' : ''}${c.note ? `<small>${esc(c.note)}</small>` : ''}</th><td>${eur(c.amount)}</td><td>${eur(Math.round((c.amount || 0) / 12))}</td><td>${esc(KEYS[c.key] || KEYS.direct)}</td><td>${(c.tx || []).length ? `${ms('link')} ${(c.tx || []).length}` : 'von Hand'}</td>
       <td class="vm-act"><button class="icon-btn" data-vm="cost-edit" data-id="${esc(c.id)}" aria-label="Ändern">${ms('edit')}</button><button class="icon-btn" data-vm="cost-del" data-id="${esc(c.id)}" aria-label="Löschen">${ms('delete')}</button></td></tr>`;
-    return `${objTabs()}${yearChips(years, y, 'cost-year')}
+    return `${yearChips(years, y, 'cost-year')}
       <section class="fin-kpis vm-kpis">
         <div><span>Umlagefähige Kosten ${y}</span><b>${eur(tot(ul))}</b><small>gehen in die Abrechnung</small></div>
         <div><span>Pro Monat</span><b>${eur(Math.round(tot(ul) / 12))}</b><small>auf 12 Monate verteilt</small></div>
@@ -415,7 +419,7 @@
     const y = ui.setYear;
     const years = [...new Set([THIS_YEAR, THIS_YEAR - 1, THIS_YEAR - 2, ...S.fmeta.filter(m => m.type === 'rcost').map(c => c.year)])].filter(x => x <= THIS_YEAR).sort((a, b) => b - a);
     const st = settings();
-    const cards = objs().map(o => {
+    const cards = [curObj()].filter(Boolean).map(o => {
       const list = tens(o.id).filter(t => daysIn(t, y) > 0);
       return `<section class="set"><h3>${ms('home')} ${esc(o.name)}</h3>
         ${list.map(t => { const r = settle(t, y);
@@ -479,14 +483,26 @@
   }
 
   // ---------- Rahmen ----------
-  const TITLES = {
-    uebersicht: ['Vermietung', 'Was gerade gilt: Kaltmiete, Nebenkosten, Warmmiete je Mieter'],
-    zahlungen: ['Zahlungen', 'Mieteingänge aus deinen Bankbuchungen, Monat für Monat'],
-    kosten: ['Kosten', 'Umlagefähige Nebenkosten je Jahr und ob die Vorauszahlung reicht'],
-    abrechnung: ['Abrechnung', 'Nebenkostenabrechnung je Mieter und Jahr – zum Drucken oder als PDF'],
+  const SUB_HINT = {
+    zahlungen: 'Mieteingänge aus deinen Bankbuchungen, Monat für Monat',
+    kosten: 'Umlagefähige Nebenkosten je Jahr und ob die Vorauszahlung reicht',
+    abrechnung: 'Nebenkostenabrechnung je Mieter und Jahr – zum Drucken oder als PDF',
   };
+  // Navigation: Übersicht, dann je Immobilie ein Eintrag
+  function navObjs() {
+    const nav = $('#nav'), all = objs();
+    const sig = all.map(o => o.id + ':' + o.name).join('|');
+    if (nav.dataset.sig !== sig) {
+      nav.dataset.sig = sig;
+      nav.querySelectorAll('.vm-navobj').forEach(b => b.remove());
+      $('#sync-btn').insertAdjacentHTML('beforebegin', all.map(o => `<button class="vm-navobj" data-part="objekt" data-id="${esc(o.id)}" title="${esc(o.name)}"><span class="ms">home</span><span>${esc(o.name)}</span></button>`).join(''));
+    }
+    const o = curObj();
+    nav.querySelectorAll('[data-part]').forEach(b => b.setAttribute('aria-current', b.dataset.part === part && (part !== 'objekt' || (o && b.dataset.id === o.id)) ? 'page' : 'false'));
+  }
   function render() {
-    document.querySelectorAll('#nav [data-part]').forEach(b => b.setAttribute('aria-current', b.dataset.part === part ? 'page' : 'false'));
+    if (part === 'objekt' && !curObj()) part = 'uebersicht';
+    navObjs();
     const btn = $('#sync-btn'); btn.dataset.status = S.status; btn.title = S.statusText || '';
     const main = $('#main');
     document.body.classList.toggle('vm-printing', !!ui.print);
@@ -499,10 +515,12 @@
       keep[fkey(f) + ':' + el.name] = el.type === 'checkbox' ? el.checked : el.value;
       if (el === document.activeElement) focus = fkey(f) + ':' + el.name;
     }));
-    const [h, sub] = TITLES[part];
     const top = main.scrollTop;
-    main.innerHTML = `<div class="page vm-page"><header class="page-head"><div><h1>${h}</h1><p>${sub}</p></div></header>
-      ${part === 'uebersicht' ? overview() : part === 'zahlungen' ? payments() : part === 'kosten' ? costView() : settleView()}</div>`;
+    const o = curObj();
+    main.innerHTML = part === 'uebersicht'
+      ? `<div class="page vm-page"><header class="page-head"><div><h1>Vermietung</h1><p>Was gerade gilt: Kaltmiete, Nebenkosten, Warmmiete je Mieter</p></div></header>${overview()}</div>`
+      : `<div class="page vm-page"><header class="page-head"><div><h1>${esc(o.name)}</h1><p>${esc(o.addr ? o.addr + ' · ' : '')}${SUB_HINT[ui.sub]}</p></div></header>
+        ${subTabs()}${ui.sub === 'zahlungen' ? payments() : ui.sub === 'kosten' ? costView() : settleView()}</div>`;
     main.querySelectorAll('[data-vm-form]').forEach(f => [...f.elements].forEach(el => {
       const k = fkey(f) + ':' + el.name;
       if (!el.name || !(k in keep)) return;
@@ -512,9 +530,11 @@
     main.scrollTop = top;
   }
 
-  function go(p) {
-    part = p; lsSet('vm-part', p); ui.form = null; ui.print = null;
-    if (location.hash !== '#' + p) history.replaceState(null, '', '#' + p);
+  function go(p, oid) {
+    part = p; lsSet('vm-part', p); ui.form = null; ui.print = null; ui.costEdit = null;
+    if (oid) { ui.obj = oid; lsSet('vm-obj', oid); }
+    const h = p === 'objekt' ? '#objekt-' + ui.obj : '#' + p;
+    if (location.hash !== h) history.replaceState(null, '', h);
     $('#main').scrollTop = 0;
     render();
   }
@@ -526,7 +546,7 @@
   }
   document.addEventListener('click', ev => {
     const nav = ev.target.closest('#nav [data-part]');
-    if (nav) { go(nav.dataset.part); return; }
+    if (nav) { go(nav.dataset.part, nav.dataset.id); return; }
     const b = ev.target.closest('[data-act], [data-vm]');
     if (!b) return;
     if (b.dataset.act === 'sync') {
@@ -536,7 +556,9 @@
     }
     const a = b.dataset.vm, id = b.dataset.id;
     if (!a || b.tagName === 'INPUT') return;
-    if (a === 'obj') { ui.obj = id; lsSet('vm-obj', id); rerender(); }
+    if (a === 'sub') { ui.sub = b.dataset.s; lsSet('vm-sub', ui.sub); ui.costEdit = null; rerender(); }
+    else if (a === 'fold') { ui.fold.has(id) ? ui.fold.delete(id) : ui.fold.add(id); lsSet('vm-fold', [...ui.fold].join(',')); rerender(); }
+    else if (a === 'go-obj') { if (b.dataset.s) { ui.sub = b.dataset.s; lsSet('vm-sub', ui.sub); } go('objekt', id); }
     else if (a === 'pay-year') { ui.payYear = +b.dataset.y; rerender(); }
     else if (a === 'cost-year') { ui.costYear = +b.dataset.y; ui.costEdit = null; rerender(); }
     else if (a === 'set-year') { ui.setYear = +b.dataset.y; rerender(); }
@@ -558,7 +580,7 @@
     } else if (a === 'step-del') {
       const t = ten(id); if (!t || (t.steps || []).length < 2) return;
       if (confirm(`Mietstand ab ${fmt(b.dataset.from)} löschen?`)) save({ ...t, steps: t.steps.filter(s => s.from !== b.dataset.from) });
-    } else if (a === 'go-pay') { ui.obj = id; lsSet('vm-obj', id); go('zahlungen'); }
+    }
     else if (a === 'pay-off') { const t = ten(id); save({ ...t, tx: (t.tx || []).filter(x => x !== b.dataset.tx), notx: [...new Set([...(t.notx || []), b.dataset.tx])] }); toast('Zuordnung entfernt.'); }
     else if (a === 'pay-on') {
       const sel = b.parentElement.querySelector('select'), t = sel && ten(sel.value);
@@ -644,7 +666,7 @@
       toast('Absender gespeichert.');
     }
   }
-  window.addEventListener('hashchange', () => { const p = location.hash.slice(1); if (PARTS.includes(p) && p !== part) go(p); });
+  window.addEventListener('hashchange', () => { const h = fromHash(); if (h && (h.part !== part || (h.obj && h.obj !== ui.obj))) go(h.part, h.obj); });
   window.addEventListener('afterprint', () => { /* Druckansicht bleibt offen, „Zurück“ schließt sie */ });
 
   // ---------- Start ----------

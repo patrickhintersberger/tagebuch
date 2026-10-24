@@ -1056,6 +1056,19 @@ img.missing { opacity: .35; }
 @media (min-width: 900px) { .vm-kpis { grid-template-columns: repeat(4, 1fr); } }
 .vm-obj-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 4px; }
 .vm-obj-head h3 { margin: 0; }
+.vm-fold { display: flex; align-items: flex-start; gap: 6px; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.vm-fold > .ms { font-size: 24px; margin-top: 1px; color: var(--ink-3); transition: transform .15s; }
+.vm-fold[aria-expanded="false"] > .ms { transform: rotate(-90deg); }
+.vm-fold > span { min-width: 0; }
+.vm-obj-head .row-btns { flex: none; }
+.vm-obj.folded { padding-bottom: 12px; }
+@media (max-width: 640px) { .vm-obj-head { flex-wrap: wrap; } .vm-fold { flex: 1 1 100%; } .vm-obj-head .row-btns { margin-left: 30px; justify-content: flex-start; } }
+.vm-subtabs { display: flex; gap: 4px; padding: 4px; margin: 0 0 12px; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); max-width: 560px; }
+.vm-subtabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 38px; border: 0; border-radius: 10px; background: none; color: var(--ink-2); font: inherit; font-size: 14.5px; font-weight: 600; }
+.vm-subtabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+.vm-app .nav .vm-navobj span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+@media (min-width: 900px) { .vm-app .nav .vm-navobj { height: auto; min-height: 42px; padding-top: 6px; padding-bottom: 6px; } .vm-app .nav .vm-navobj span:last-child { white-space: normal; line-height: 1.25; } }
+@media (max-width: 899px) { .vm-app .nav .vm-navobj span:last-child { max-width: 90px; } .vm-subtabs button .ms { display: none; } }
 .vm-obj-head small, .vm-ten-head small, .vm-settle small { display: block; color: var(--ink-3); font-size: 13px; }
 .vm-ten { border-top: 1px solid var(--line); padding: 12px 0 4px; }
 .vm-ten-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
