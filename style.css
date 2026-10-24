@@ -854,3 +854,45 @@ img.missing { opacity: .35; }
 .mp-taxset .chip { padding: 4px 10px; font-size: 12.5px; }
 .mp-taxset input { width: 46px; height: 28px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); text-align: right; padding: 0 6px; font-size: 15px; }
 .mp-taxset label.off { opacity: .45; }
+
+/* Monatsblatt im Aktuellen Monat – farbige Blöcke wie in Numbers */
+.fin { --ms-y: #fdf3c4; --ms-y-ink: #5c4a00; --ms-r: #fde0dd; --ms-r-ink: #7a1f17; --ms-g: #dcf2d6; --ms-g-ink: #1f5214; --ms-o: #fde5d3; --ms-o-ink: #6e3410; }
+@media (prefers-color-scheme: dark) {
+  .fin { --ms-y: #3d3410; --ms-y-ink: #f6e3a1; --ms-r: #45201d; --ms-r-ink: #ffc9c2; --ms-g: #1f3a1a; --ms-g-ink: #c4e8b8; --ms-o: #43291a; --ms-o-ink: #ffd2b3; }
+}
+.ms-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin: 12px 0 8px; align-items: start; }
+@media (min-width: 640px) { .ms-grid { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 1100px) { .ms-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } .ms-card.wide { grid-column: span 2; } }
+.ms-card { border-radius: var(--radius); padding: 10px 12px; min-width: 0; font-size: 14px; }
+.ms-card header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid currentColor; }
+.ms-card h3 { margin: 0; font-size: 14px; }
+.ms-card header b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.ms-y { background: var(--ms-y); color: var(--ms-y-ink); }
+.ms-r { background: var(--ms-r); color: var(--ms-r-ink); }
+.ms-g { background: var(--ms-g); color: var(--ms-g-ink); }
+.ms-o { background: var(--ms-o); color: var(--ms-o-ink); }
+.ms-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.ms-row:last-child { border-bottom: 0; }
+.ms-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ms-row small { margin-left: 6px; font-size: 12px; opacity: .75; }
+.ms-row b { font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ms-row b.neg { color: var(--danger); }
+.ms-row.done { opacity: .6; }
+.ms-row.tot { border-top: 1px solid currentColor; border-bottom: 0; margin-top: 2px; }
+.ms-row.tot b, .ms-row.tot span { font-weight: 700; }
+.ms-empty { font-size: 13px; opacity: .7; padding: 4px 0; }
+.ms-open { display: grid; grid-template-columns: 1fr; gap: 6px 16px; }
+@media (min-width: 640px) { .ms-open { grid-template-columns: 1fr 1fr; } }
+.ms-list h4 { margin: 4px 0 2px; font-size: 13px; }
+.ms-edit { padding: 0; gap: 4px; }
+.ms-edit input { min-width: 0; height: 30px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: inherit; padding: 0 6px; font-size: 14px; -webkit-appearance: none; appearance: none; }
+.ms-edit input:hover { border-color: color-mix(in srgb, currentColor 25%, transparent); }
+.ms-edit input:focus { border-color: var(--accent); background: var(--surface); color: var(--ink); outline: none; }
+.ms-edit input[data-ms="n"] { flex: 1 1 0; width: 0; }
+.ms-edit input[data-ms="a"] { flex: 0 0 96px; text-align: right; font-variant-numeric: tabular-nums; }
+.ms-edit .mp-x { color: inherit; }
+.ms-o .mp-add { color: inherit; font-weight: 500; }
+.ms-calc { margin-top: 8px; padding-top: 4px; border-top: 1px solid currentColor; }
+.ms-h { margin-top: 18px; }
+.ms-assign-list { display: grid; gap: 6px; margin-top: 8px; }
+.ms-assign-list label { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 14px; }

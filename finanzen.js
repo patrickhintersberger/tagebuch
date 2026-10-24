@@ -951,6 +951,59 @@
     return { items, inMonth };
   }
 
+  // Monatsblatt wie in Numbers: farbige Blöcke über der Abhak-Liste. Konten und erwartete Einnahmen privat (gelb),
+  // Ausgaben privat (rot), Geschäftlich mit offenen Rechnungen (gelb), Ausgaben geschäftlich (rot), Rücklagen und
+  // Vermögen (grün), offene Rechnungen (orange). Konto → Block: fmeta acct.blk ('p' privat, 'b' geschäftlich,
+  // 'r' Rücklagen), sonst nach dem Namen geraten. Offene Rechnungen und „Noch zu schreiben“ (netto) von Hand:
+  // fmeta {id: 'ms-open', type: 'mopen', inv, todo: [{n, a (Cent)}]}, gelten über den Monat hinaus, bis sie gelöscht werden.
+  const BIZ_ACC = /commerz|amex|american express|finom|geschäft|business/i;
+  const SAVE_ACC = /spar|depot|invest|generation|spaß|spass|immo|rücklag|weiterbild|spende|tagesgeld|steuer/i;
+  const MS_BLOCKS = [['p', 'Privat'], ['b', 'Geschäftlich'], ['r', 'Rücklagen & Vermögen']];
+  const acctBlock = (acc, meta) => (meta[acc] && meta[acc].blk) || (LOAN_ACC.test(acc) || SAVE_ACC.test(acc) ? 'r' : BIZ_ACC.test(acc) ? 'b' : 'p');
+  const msOpen = () => { const m = S.fmeta.find(x => x.id === 'ms-open') || {}; return { inv: m.inv || [], todo: m.todo || [] }; };
+  const MS_LISTS = [['inv', 'Offene Rechnungen'], ['todo', 'Noch zu schreiben']];
+
+  function sheetView(items, w, meta, openOf) {
+    const accs = Object.entries(w.acc).filter(([, a]) => a.bal);
+    const blk = b => accs.filter(([n]) => acctBlock(n, meta) === b).sort((x, y) => y[1].bal - x[1].bal);
+    const sumAcc = list => list.reduce((s, [, a]) => s + a.bal, 0);
+    const posts = gs => items.filter(it => gs.includes(it.g)).sort((a, b) => a.done - b.done || b.amount - a.amount);
+    const openSum = list => list.reduce((s, it) => s + openOf(it), 0);
+    const row = (label, v, sub = '', cls = '') => `<div class="ms-row ${cls}"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><b class="${v < 0 ? 'neg' : ''}">${eur0(v)}</b></div>`;
+    const accRow = ([n, a]) => row(esc(acctLabel(n, meta)), a.bal);
+    const postRow = it => row(esc(it.name), it.amount, it.done ? '✓ erledigt' : it.spent != null ? `${eur0(it.spent)} verbraucht` : 'offen', it.done ? 'done' : 'open');
+    const card = (cls, title, total, body, totalLabel = '') => `<section class="ms-card ms-${cls}"><header><h3>${title}</h3><b${totalLabel ? ` title="${totalLabel}"` : ''}>${eur0(total)}</b></header>${body || '<p class="ms-empty">Nichts eingetragen</p>'}</section>`;
+
+    const p = blk('p'), b = blk('b'), r = blk('r');
+    const inP = posts(['in']), outP = posts(['out', 'save']), bizP = posts(['biz']);
+    const o = msOpen();
+    const inv = o.inv.reduce((s, x) => s + (x.a || 0), 0), todo = o.todo.reduce((s, x) => s + (x.a || 0), 0);
+    const rate = mpSettings().rate;
+    const net = inv + todo, taxRes = Math.round(Math.max(0, net) * rate / 100);
+    const assets = Object.entries(w.assets).filter(([, a]) => a.amount).sort((x, y) => y[1].amount - x[1].amount);
+    const editList = ([l, label]) => {
+      const rows = [...o[l], ...Array((ui.msExtra || {})[l] || 0).fill({ n: '', a: 0 })];
+      return `<div class="ms-list" data-l="${l}"><h4>${label}</h4>${rows.map((x, i) => `<div class="ms-row ms-edit" data-i="${i}"><input type="text" data-ms="n" value="${esc(x.n)}" placeholder="Kunde" aria-label="${label}: Name">
+        <input type="text" inputmode="decimal" data-ms="a" value="${x.a ? (x.a / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''}" placeholder="0,00" aria-label="${label}: Betrag netto${x.n ? ` ${esc(x.n)}` : ''}">
+        <button class="mp-x" data-fin="ms-del" aria-label="Zeile ${esc(x.n)} löschen">×</button></div>`).join('')}
+        <button class="mp-add" data-fin="ms-add" data-l="${l}">＋ Zeile</button></div>`;
+    };
+
+    return `<div class="ms-grid">
+      ${card('y', 'Einnahmen privat', sumAcc(p) + openSum(inP), p.map(accRow).join('') + inP.map(postRow).join(''), 'Kontostände + noch erwartete Einnahmen')}
+      ${card('r', 'Ausgaben privat', openSum(outP), outP.map(postRow).join(''), 'noch offen')}
+      ${card('y', 'Einnahmen geschäftlich', sumAcc(b) + net - taxRes, b.map(accRow).join('') + (net ? row('Offene Rechnungen netto', net) + row(`Voraussichtliche Steuer (${rate} %)`, -taxRes) : ''), 'Kontostände + offene Rechnungen − Steuer')}
+      ${card('r', 'Ausgaben geschäftlich', openSum(bizP), bizP.map(postRow).join(''), 'noch offen')}
+      ${card('g wide', 'Rücklagen & Vermögen', sumAcc(r) + assets.reduce((s, [, a]) => s + a.amount, 0), r.map(accRow).join('') + assets.map(([n, a]) => row(esc(n), a.amount)).join('') + row('Vermögen gesamt', w.total, '', 'tot'))}
+      <section class="ms-card ms-o wide"><header><h3>Offene Rechnungen</h3><b>${eur0(net)}</b></header>
+        <div class="ms-open">${MS_LISTS.map(editList).join('')}</div>
+        ${net ? `<div class="ms-calc">${row('Netto', net)}${row(`+ USt ${Math.round(UST_RATE * 100)} %`, Math.round(net * UST_RATE))}${row('Gesamt brutto', Math.round(net * (1 + UST_RATE)), '', 'tot')}${row(`− Steuer-Rücklage (${rate} %)`, -taxRes)}${row('Bleibt nach Steuer', net - taxRes, '', 'tot')}</div>` : ''}
+      </section>
+    </div>
+    ${accs.length ? `<details class="set fin-assets ms-assign"${ui.msAssignOpen ? ' open' : ''}><summary>Konten den Blöcken zuordnen</summary>
+      <div class="ms-assign-list">${accs.map(([n]) => `<label><span>${esc(acctLabel(n, meta))}</span><select data-fin="ms-blk" data-acc="${esc(n)}">${MS_BLOCKS.map(([k, l]) => `<option value="${k}"${acctBlock(n, meta) === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}</div></details>` : ''}`;
+  }
+
   function monthView(tx, index, meta) {
     const today = todayISO();
     const key = today.slice(0, 7);
@@ -1011,6 +1064,8 @@
         <div><span>Noch erwartet</span><b>${eur0(openIn)}</b><small>feste Einnahmen</small></div>
         <div><span>Übrig zum Monatsende</span><b class="${left >= 0 ? 'ok' : 'bad'}">${eur0(left)}</b><small>frei + erwartet − offen</small></div>
       </section>
+      ${sheetView(items, w, meta, openOf)}
+      <h2 class="ct-h ms-h">Abhaken und abgleichen</h2>
       <p class="hint">${last ? `Abgleich mit den Buchungen bis ${fmtD(last)}.` : `Für ${MONTHS_LONG[+key.slice(5, 7) - 1]} sind noch keine Buchungen eingelesen${lastAny ? ` (letzte vom ${fmtD(lastAny)})` : ''}.`} ${bankCfg() && bankCfg().key ? 'Die Buchungen kommen automatisch per Bankabruf aus dem CRM.' : 'Für einen frischen Stand den Finanzguru-Export unter Übersicht → „Datei einlesen“ laden oder unter Übersicht den automatischen Bankabruf einrichten.'} Erkannt wird über ein Suchwort (in den Standard-Ausgaben unter Vorschau) oder den Namen und den Betrag; was nicht erkannt wird, hakst du von Hand ab. Am 1. beginnt jeder Monat wieder offen.</p>
       ${items.length ? groups : `<section class="set"><p class="hint">Noch keine Standard-Posten. Unter Finanzen → Vorschau → „Standard-Ausgaben pro Monat“ anlegen.</p></section>`}
       ${unmatched.length ? `<details class="set fin-assets" open><summary>Ausgaben diesen Monat ohne Standard-Posten (${unmatched.length})</summary>
@@ -1130,6 +1185,12 @@
       const { l, i, k } = ui.mpFocus;
       ui.mpFocus = null;
       const f = main.querySelector(`.mp-card[data-l="${l}"] .mp-row[data-i="${i}"] [data-mp="${k}"]`);
+      if (f) { f.focus(); if (f.select) f.select(); }
+    }
+    if (part === 'monat' && ui.msFocus) {
+      const { l, i, k } = ui.msFocus;
+      ui.msFocus = null;
+      const f = main.querySelector(`.ms-list[data-l="${l}"] .ms-edit[data-i="${i}"] [data-ms="${k}"]`);
       if (f) { f.focus(); if (f.select) f.select(); }
     }
   }
@@ -1271,6 +1332,40 @@
     setTimeout(() => mpAddRow(l), 10);
   });
 
+  // Offene Rechnungen im Monatsblatt: beide Listen werden komplett aus den Feldern gelesen und gespeichert
+  function msSave() {
+    const o = {};
+    document.querySelectorAll('.fin .ms-list[data-l]').forEach(list => {
+      o[list.dataset.l] = [...list.querySelectorAll('.ms-edit')].map(r => ({ n: r.querySelector('[data-ms="n"]').value.trim(), a: parseEuro(r.querySelector('[data-ms="a"]').value) || 0 })).filter(r => r.n || r.a);
+    });
+    ui.msExtra = {};
+    S.saveFmeta({ ...(S.fmeta.find(m => m.id === 'ms-open') || {}), id: 'ms-open', type: 'mopen', ...o });
+  }
+  function msAddRow(l) {
+    const n = document.querySelectorAll(`.fin .ms-list[data-l="${l}"] .ms-edit`).length;
+    ui.msExtra = { ...(ui.msExtra || {}), [l]: ((ui.msExtra || {})[l] || 0) + 1 };
+    ui.msFocus = { l, i: n, k: 'n' };
+    rerender();
+  }
+  document.addEventListener('change', ev => {
+    const el = ev.target;
+    if (!el.dataset || !el.dataset.ms || !el.closest('.fin .ms-list')) return;
+    setTimeout(() => {
+      const f = document.activeElement;
+      const row = f && f.closest && f.closest('.ms-edit');
+      ui.msFocus = row && f.dataset.ms ? { l: row.closest('.ms-list').dataset.l, i: row.dataset.i, k: f.dataset.ms } : null;
+      msSave();
+    });
+  });
+  document.addEventListener('keydown', ev => {
+    const el = ev.target;
+    if (ev.key !== 'Enter' || !el.dataset || el.dataset.ms !== 'a' || !el.closest('.fin .ms-list')) return;
+    ev.preventDefault();
+    const l = el.closest('.ms-list').dataset.l;
+    el.blur();
+    setTimeout(() => msAddRow(l), 10);
+  });
+
   // ---------- Bedienung ----------
   function rerender() { const main = $('#main'); if (main && $('.fin', main)) view(main, ui.part); }
   document.addEventListener('click', ev => {
@@ -1319,6 +1414,8 @@
     else if (a === 'mp-add') { const l = b.closest('.mp-card').dataset.l; mpAddRow(l); }
     else if (a === 'mp-del') { const row = b.closest('.mp-row'); row.remove(); mpSave(); }
     else if (a === 'mp-keep') mpSave();
+    else if (a === 'ms-add') msAddRow(b.dataset.l);
+    else if (a === 'ms-del') { b.closest('.ms-edit').remove(); msSave(); }
     else if (a === 'mp-tax') S.saveFmeta({ ...mpSettings(), id: 'mp-settings', type: 'setting', mode: b.dataset.v });
     else if (a === 'mp-forward') {
       // Zeile (gleicher Name) in die folgenden Monate schreiben, z. B. ein Kunde für 7 Monate
@@ -1518,6 +1615,12 @@
     if (el.dataset.fin === 'mcheck') {
       const id = `mc-${el.dataset.month}-${el.dataset.ref}`;
       S.saveFmeta({ ...(S.fmeta.find(m => m.id === id) || {}), id, type: 'mcheck', month: el.dataset.month, ref: el.dataset.ref, done: el.checked });
+      return;
+    }
+    if (el.dataset.fin === 'ms-blk') {
+      const acc = el.dataset.acc;
+      ui.msAssignOpen = true;
+      S.saveFmeta({ ...(acctMeta()[acc] || {}), type: 'acct', account: acc, blk: el.value });
       return;
     }
     if (el.dataset.fin === 'mp-rate') {
