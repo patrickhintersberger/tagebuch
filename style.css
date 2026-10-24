@@ -1221,3 +1221,8 @@ img.missing { opacity: .35; }
 .vm-kalk-out .set details summary { font-size: 14px; }
 .vm-calc-page .vm-subtabs { margin-bottom: 14px; }
 .vm-kalk .vm-calc-head.good { border-left: 6px solid #3ddc84; } .vm-kalk .vm-calc-head.ok { border-left: 6px solid #f5e33b; } .vm-kalk .vm-calc-head.bad { border-left: 6px solid #ff6b5e; }
+
+.vm-cmp b, .vm-cmp-head b { width: 92px; text-align: right; flex: none; }
+.vm-cmp-head { font-size: 12.5px; color: var(--ink-3); }
+.vm-cmp-head b { font-weight: 500; }
+.vm-cmp span { flex: 1; }

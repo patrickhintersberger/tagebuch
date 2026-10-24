@@ -3,7 +3,7 @@
 // den Bankbuchungen, umlagefähige Kosten je Jahr (auch aus Bankbuchungen) mit Umlageschlüssel, Prognose der Vorauszahlung
 // und die Nebenkostenabrechnung als Druckansicht (PDF über „Drucken“).
 // Daten in fmeta (alle Beträge in Cent, synchronisiert wie die übrigen Finanz-Einstellungen):
-//   {type: 'robj', name, addr, area (m² gesamt), units, persons, loans: [IDs der Kredite aus der Finanzen-App], afa (Cent/Jahr), asset (Name des Sachwerts in der Finanzen-App), sender {landlord, laddr, place, iban, days}}                       Immobilie
+//   {type: 'robj', name, addr, area (m² gesamt), units, persons, loans: [IDs der Kredite aus der Finanzen-App], afa (Cent/Jahr), asset (Name des Sachwerts in der Finanzen-App), sender {landlord, laddr, place, iban, days}, buy (Kaufpreis, Cent), buyYear}                       Immobilie
 //   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), toName/salut (Adressfeld/Anrede im Brief), fcHide (Prognose in Übersicht aus), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
 //   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, pct (davon umlagefähig, %), tx: [...], note, est}
 //   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days, taxRate}             Absender der Abrechnung
@@ -330,6 +330,8 @@
         <label>Einheiten<input name="units" inputmode="numeric" placeholder="1" value="${esc(v.units || '')}"></label>
         <label>Personen gesamt<input name="persons" inputmode="numeric" placeholder="nur bei mehreren Mietern nötig" value="${esc(v.persons || '')}"></label>
         <label>Vermögenswert (aus Finanzen → Vermögen)<select name="asset"><option value="">– keiner –</option>${assetNames().map(n => `<option value="${esc(n)}"${v.asset === n ? ' selected' : ''}>${esc(n)} (${eur(assetValue(n))})</option>`).join('')}</select></label>
+        <label>Kaufpreis (ohne Nebenkosten)<input name="buy" inputmode="decimal" placeholder="z. B. 149.000" value="${de(v.buy)}"></label>
+        <label>Kaufjahr<input name="buyYear" inputmode="numeric" placeholder="z. B. 2018" value="${esc(v.buyYear || '')}"></label>
         <label>Abschreibung (AfA) pro Jahr<input name="afa" inputmode="decimal" placeholder="z. B. 2 % vom Gebäudewert" value="${de(v.afa)}"></label>
         <div class="wide vm-loans"><span>Kredit(e) dieser Immobilie (aus der Finanzen-App, Bereich Kredite)</span>
           ${loansAll().map(l => `<label class="vm-check"><input type="checkbox" name="loan" value="${esc(l.id)}"${(v.loans || []).includes(l.id) ? ' checked' : ''}> ${esc(l.name)} <small>Rate ${eur(l.payment)}</small></label>`).join('') || '<small>Noch keine Kredite mit Tilgungsplan in der Finanzen-App.</small>'}</div>
@@ -619,7 +621,7 @@
     const own = objs().map(o => {
       const cold = current(o).reduce((s2, t) => s2 + ((stepAt(t, todayISO()) || steps(t)[0] || {}).cold || 0), 0);
       const value = o.asset ? assetValue(o.asset) : null;
-      return value && cold ? { o, cold, value, y: cold * 12 / value * 100 } : null;
+      return cold && (value || o.buy) ? { o, cold, value, buy: o.buy || 0, yv: value ? cold * 12 / value * 100 : null, yb: o.buy ? cold * 12 / o.buy * 100 : null } : null;
     }).filter(Boolean);
     return `<div class="vm-calc">
       <section class="vm-calc-head ${cls}"><div class="vm-calc-row"><span>Bruttomietrendite</span><b data-calc-out="yield">${pct1(n.yieldPct)}</b></div>
@@ -629,7 +631,10 @@
       ${slider('price', 'Kaufpreis', '€', `${eur(n.pricePerM2)}/m²`)}
       ${slider('rent', 'Kaltmiete pro Monat', '€', `${eur(n.rentPerM2)}/m²`)}
       ${slider('area', 'Wohnfläche', 'm²', '')}
-      ${own.length ? `<section class="set"><h3>Zum Vergleich: deine Immobilien</h3>${own.map(x => `<div class="ms-row"><span>${esc(x.o.name)}<small>Wert ${eur(x.value)} · Kaltmiete ${eur(x.cold)}</small></span><b>${pct1(x.y)}</b></div>`).join('')}<p class="hint">Bruttomietrendite auf den heutigen Wert aus Finanzen → Vermögen.</p></section>` : ''}
+      ${own.length ? `<section class="set"><h3>Zum Vergleich: deine Immobilien</h3>
+        <div class="ms-row vm-cmp-head"><span>Kaltmiete × 12 ÷ …</span><b>Kaufpreis</b><b>heutiger Wert</b></div>
+        ${own.map(x => `<div class="ms-row vm-cmp"><span>${esc(x.o.name)}<small>${x.buy ? `gekauft ${eur(x.buy)}${x.o.buyYear ? ` (${x.o.buyYear})` : ''}` : 'Kaufpreis fehlt – unter „Ändern“ eintragen'}${x.value ? ` · Wert ${eur(x.value)}` : ''} · Kaltmiete ${eur(x.cold)}</small></span><b>${x.yb != null ? pct1(x.yb) : '–'}</b><b>${x.yv != null ? pct1(x.yv) : '–'}</b></div>`).join('')}
+        <p class="hint"><b>Auf den Kaufpreis</b> = was dein damals eingesetztes Geld heute abwirft (deine persönliche Rendite). <b>Auf den heutigen Wert</b> = was das Geld abwirft, das heute in der Immobilie steckt – damit vergleichst du sie mit einem neuen Angebot oder einem Verkauf.</p></section>` : ''}
       <div class="row-btns"><button class="btn" data-vm="calc-deep">${ms('table_chart')} Jetzt genauer kalkulieren</button></div>
       <p class="hint">Faustregel: Bruttomietrendite = Jahreskaltmiete ÷ Kaufpreis. Kaufnebenkosten, Hausgeld, Finanzierung und Steuer rechnet die Kalkulation.</p>
     </div>`;
@@ -846,7 +851,7 @@
     const kind = f.dataset.vmForm, id = f.dataset.id;
     if (kind === 'obj') {
       const old = id ? obj(id) : null;
-      const o = save({ ...(old || { type: 'robj' }), name: v('name'), addr: v('addr'), area: parseNum(v('area')), units: parseNum(v('units')), persons: parseNum(v('persons')), loans: [...f.querySelectorAll('[name="loan"]:checked')].map(x => x.value), afa: parseEuro(v('afa')) || 0, asset: v('asset') });
+      const o = save({ ...(old || { type: 'robj' }), name: v('name'), addr: v('addr'), area: parseNum(v('area')), units: parseNum(v('units')), persons: parseNum(v('persons')), loans: [...f.querySelectorAll('[name="loan"]:checked')].map(x => x.value), afa: parseEuro(v('afa')) || 0, asset: v('asset'), buy: parseEuro(v('buy')) || 0, buyYear: parseNum(v('buyYear')) || null });
       ui.obj = o.id; lsSet('vm-obj', o.id); ui.form = null; toast('Immobilie gespeichert.');
     } else if (kind === 'ten') {
       const old = id ? ten(id) : null;
