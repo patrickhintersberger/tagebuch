@@ -266,5 +266,8 @@
     }
   });
 
-  window.TB_FIN_GRUPPEN = { view, leave };
+  // Für „Offen bei anderen“: Gruppen aus dem Zwischenspeicher, refresh() holt sie im Hintergrund neu vom Server
+  const groups = () => { if (ui.groups) return ui.groups; try { return JSON.parse(lsGet('fin-groups') || '[]'); } catch { return []; } };
+  async function refresh() { try { const d = await api('GET', ''); cache(d.groups); d.groups.forEach(syncLinks); return true; } catch { return false; } }
+  window.TB_FIN_GRUPPEN = { view, leave, groups, refresh };
 })();

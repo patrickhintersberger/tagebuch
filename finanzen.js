@@ -933,12 +933,25 @@
     const hide = hiddenBank(S.finance);
     const p = {};
     const person = n => (p[n] = p[n] || { owed: 0, paid: 0, items: [] });
+    // Anteile/Rückzahlungen, die aus einer Gruppe stammen (x.g, t.rg), zählen über den Gruppen-Saldo unten, nicht doppelt
     for (const t of S.finance) {
       if (hide.has(t.id)) continue;
-      for (const x of t.split || []) { const o = person(x.who); o.owed += x.a; o.items.push({ t, a: x.a }); }
-      if (t.repay) { const o = person(t.repay); o.paid += t.amount; o.items.push({ t, a: -t.amount, repay: true }); }
+      for (const x of t.split || []) { if (x.g) continue; const o = person(x.who); o.owed += x.a; o.items.push({ t, a: x.a }); }
+      if (t.repay && !t.rg) { const o = person(t.repay); o.paid += t.amount; o.items.push({ t, a: -t.amount, repay: true }); }
     }
-    for (const o of Object.values(p)) { o.open = o.owed - o.paid; o.items.sort((a, b) => b.t.date.localeCompare(a.t.date)); }
+    // Gruppen (wie Splitwise): was laut Ausgleichsvorschlag an mich geht bzw. ich zahlen muss
+    const G = window.TB_GRUPPEN, FG = window.TB_FIN_GRUPPEN;
+    for (const g of (G && FG && FG.groups()) || []) {
+      const me = (g.members.find(m => m.me) || {}).id;
+      if (!me) continue;
+      for (const x of G.plan(G.balances(g))) {
+        if (x.to !== me && x.from !== me) continue;
+        const a = x.to === me ? x.amount : -x.amount;
+        const o = person(G.nameOf(g, x.to === me ? x.from : x.to));
+        o.owed += a; o.items.push({ grp: g.name, date: (g.items.map(i => i.date).sort().pop() || ''), a });
+      }
+    }
+    for (const o of Object.values(p)) { o.open = o.owed - o.paid; o.items.sort((a, b) => (b.t ? b.t.date : b.date).localeCompare(a.t ? a.t.date : a.date)); }
     return p;
   }
 
@@ -1845,9 +1858,9 @@
   function debtsHtml() {
         const d = Object.entries(debts()).filter(([, o]) => o.items.length).sort((a, b) => Math.abs(b[1].open) - Math.abs(a[1].open));
         if (!d.length) return '';
-        return `<section class="set fin-debts"><h3>Wer schuldet dir was · offen ${eur(d.reduce((s, [, o]) => s + o.open, 0))}</h3><p class="hint">Aus geteilten Bankbuchungen und Rückzahlungen.</p>
+        return `<section class="set fin-debts"><h3>Wer schuldet dir was · offen ${eur(d.reduce((s, [, o]) => s + o.open, 0))}</h3><p class="hint">Aus deinen Gruppen sowie geteilten Bankbuchungen und Rückzahlungen.</p>
           ${d.map(([n, o]) => `<h4>${esc(n)} · ${o.open > 0 ? `schuldet dir ${eur(o.open)}` : o.open < 0 ? `bekommt ${eur(-o.open)} von dir` : 'alles ausgeglichen'}</h4>
-          <div class="list">${o.items.slice(0, 30).map(x => `<div class="listrow"><span>${new Date(x.t.date).toLocaleDateString('de-DE')} · ${esc(x.t.payee || (x.t.text || '').split('\n')[0] || 'Buchung')}${x.repay ? ' · Rückzahlung' : ` · Anteil von ${eur(-x.t.amount)}`}</span><b class="${x.a < 0 ? 'pos' : ''}">${eur(x.a)}</b></div>`).join('')}</div>`).join('')}
+          <div class="list">${o.items.slice(0, 30).map(x => `<div class="listrow"><span>${x.grp ? `Gruppe „${esc(x.grp)}“ · offener Ausgleich` : `${new Date(x.t.date).toLocaleDateString('de-DE')} · ${esc(x.t.payee || (x.t.text || '').split('\n')[0] || 'Buchung')}${x.repay ? ' · Rückzahlung' : ` · Anteil von ${eur(-x.t.amount)}`}`}</span><b class="${x.a < 0 ? 'pos' : ''}">${eur(x.a)}</b></div>`).join('')}</div>`).join('')}
           <p class="hint">Teilen: in der Buchungsliste bei der Ausgabe auf „Teilen“. Zahlt die Person zurück, bei der Gutschrift auf „Rückzahlung“ – sie zählt dann nicht als Einnahme.</p></section>`;
       }
   // Neue Bankbuchungen seit einem Zeitpunkt (für die Pop-ups der Finanzen-App), ohne erkannte Doppelungen

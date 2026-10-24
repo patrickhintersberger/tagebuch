@@ -176,6 +176,8 @@
     S.onChange(render);
     render();
     Promise.resolve(S.sync()).then(() => F.pull());
+    // Gruppen-Salden für „Offen bei anderen“ auch ohne die Seite Gruppen zu öffnen
+    window.TB_FIN_GRUPPEN.refresh().then(ok => { if (ok && part !== 'gruppen') render(); });
     // Solange die App offen ist: alle 15 Minuten beim CRM nach neuen Buchungen fragen, und beim Zurückholen nach vorne
     setInterval(() => { S.sync(); F.pull(); }, 15 * 60e3);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { S.sync(); F.pull(); } });
