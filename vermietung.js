@@ -7,6 +7,7 @@
 //   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
 //   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, tx: [...], note, est}
 //   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days}               Absender der Abrechnung
+//   {id: 'vm-hidden', type: 'rhide', tx: [...]}                                         ausgeblendete Mieteingänge
 (function () {
   if (window.TB_GESPERRT) return; // ohne Anmeldung startet nichts (sperre.js)
   'use strict';
@@ -182,9 +183,13 @@
     return { rows, saldo };
   }
   const rentTx = () => bank().filter(x => x.amount > 0 && x.cat === 'Vermietung');
-  function unassigned(y) {
-    const used = new Set(tens().flatMap(t => paysOf(t).map(x => x.id)));
-    return rentTx().filter(x => x.date.startsWith(String(y)) && !used.has(x.id)).sort((a, b) => b.date.localeCompare(a.date));
+  // Ausgeblendete Mieteingänge (z. B. private Zahlungen, die als „Vermietung“ kategorisiert sind): fmeta {id: 'vm-hidden', type: 'rhide', tx}.
+  // Die Buchung selbst bleibt in der Finanzen-App, sie taucht nur hier nicht mehr auf.
+  const hiddenTx = () => new Set((S.fmeta.find(m => m.id === 'vm-hidden') || {}).tx || []);
+  const setHidden = list => save({ ...(S.fmeta.find(m => m.id === 'vm-hidden') || {}), id: 'vm-hidden', type: 'rhide', tx: [...new Set(list)] });
+  function unassigned(y, hidden) {
+    const used = new Set(tens().flatMap(t => paysOf(t).map(x => x.id))), hide = hiddenTx();
+    return rentTx().filter(x => x.date.startsWith(String(y)) && !used.has(x.id) && hide.has(x.id) === !!hidden).sort((a, b) => b.date.localeCompare(a.date));
   }
   // Zahler-Namen aus den Mieteingängen (Vorschläge für „Erkennen an“)
   function payers() {
@@ -220,7 +225,7 @@
   const fromHash = () => { const h = location.hash.slice(1); return h.startsWith('objekt-') ? { part: 'objekt', obj: h.slice(7) } : h === 'uebersicht' ? { part: 'uebersicht' } : null; };
   const start = fromHash() || (lsGet('vm-part') === 'objekt' ? { part: 'objekt', obj: lsGet('vm-obj') || '' } : { part: 'uebersicht' });
   let part = start.part;
-  const ui = { obj: start.obj || lsGet('vm-obj') || '', sub: SUBS.includes(lsGet('vm-sub')) ? lsGet('vm-sub') : 'zahlungen', fold: new Set((lsGet('vm-fold') || '').split(',').filter(Boolean)), payYear: THIS_YEAR, costYear: THIS_YEAR - 1, setYear: THIS_YEAR - 1, form: null, costQ: '', print: null, printAdj: null, costEdit: null };
+  const ui = { obj: start.obj || lsGet('vm-obj') || '', sub: SUBS.includes(lsGet('vm-sub')) ? lsGet('vm-sub') : 'zahlungen', fold: new Set((lsGet('vm-fold') || '').split(',').filter(Boolean)), payYear: THIS_YEAR, costYear: THIS_YEAR - 1, setYear: THIS_YEAR - 1, form: null, costQ: '', print: null, printAdj: null, costEdit: null, showHidden: false };
   const curObj = () => { const all = objs(); return all.find(o => o.id === ui.obj) || all[0] || null; };
 
   function toast(msg) {
@@ -342,7 +347,7 @@
     const years = [...new Set([THIS_YEAR, THIS_YEAR - 1, ...tens(o.id).map(t => +(t.start || '').slice(0, 4)).filter(Boolean)])].filter(x => x <= THIS_YEAR).sort((a, b) => b - a);
     const list = tens(o.id).filter(t => daysIn(t, y) > 0);
     const allTens = tens();
-    const un = unassigned(y);
+    const un = unassigned(y), hid = unassigned(y, true);
     return `${yearChips(years, y, 'pay-year')}
       ${list.map(t => {
         const g = payGrid(t, y);
@@ -358,10 +363,13 @@
             <p class="hint">Eine Überweisung ab dem 20. zählt für den Folgemonat (Miete wird vorab gezahlt).</p>
           </details></section>`;
       }).join('') || `<p class="hint">In ${y} gab es für ${esc(o.name)} keinen Mieter.</p>`}
-      ${un.length ? `<section class="set"><h3>Mieteingänge ohne Mieter (${y})</h3><p class="hint">Buchungen der Kategorie „Vermietung“, die keinem Mieter zugeordnet sind. Hier zuordnen – oder beim Mieter den Namen unter „Mieteingang erkennen an“ eintragen.</p>
+      ${un.length || hid.length ? `<section class="set"><h3>Mieteingänge ohne Mieter (${y})</h3><p class="hint">Buchungen der Kategorie „Vermietung“, die keinem Mieter zugeordnet sind. Hier zuordnen – oder mit ✕ ausblenden, wenn sie nichts mit der Vermietung zu tun haben (in der Finanzen-App bleiben sie erhalten).</p>
         ${un.map(x => `<div class="ms-row vm-assign"><span>${fmt(x.date)} · ${esc(txLabel(x))}</span><b>${eur(x.amount)}</b>
           <select data-tx="${esc(x.id)}" aria-label="Mieter wählen"><option value="">Mieter wählen…</option>${allTens.map(t => `<option value="${esc(t.id)}">${esc(t.name)} (${esc((obj(t.obj) || {}).name || '')})</option>`).join('')}</select>
-          <button class="chip" data-vm="pay-on" data-tx="${esc(x.id)}">Zuordnen</button></div>`).join('')}</section>` : ''}`;
+          <button class="chip" data-vm="pay-on" data-tx="${esc(x.id)}">Zuordnen</button><button class="icon-btn vm-hide" data-vm="pay-hide" data-tx="${esc(x.id)}" title="Ausblenden – gehört nicht zur Vermietung" aria-label="Ausblenden">${ms('close')}</button></div>`).join('')}
+        <div class="row-btns left">${un.length > 1 ? `<button class="chip" data-vm="pay-hide-all" data-y="${y}">${ms('close')} Alle ${un.length} ausblenden</button>` : ''}${hid.length ? `<button class="chip" data-vm="pay-show-hidden">${ui.showHidden ? 'Ausgeblendete verbergen' : `Ausgeblendete zeigen (${hid.length})`}</button>` : ''}</div>
+        ${ui.showHidden ? hid.map(x => `<div class="ms-row vm-assign vm-hidden-row"><span>${fmt(x.date)} · ${esc(txLabel(x))}</span><b>${eur(x.amount)}</b><button class="chip" data-vm="pay-unhide" data-tx="${esc(x.id)}">Wieder zeigen</button></div>`).join('') : ''}
+      </section>` : ''}`;
   }
 
   // ---------- Kosten ----------
@@ -586,7 +594,11 @@
       const sel = b.parentElement.querySelector('select'), t = sel && ten(sel.value);
       if (!t) { toast('Bitte zuerst den Mieter wählen.'); return; }
       addTx(t, b.dataset.tx); toast(`Zugeordnet zu ${t.name}.`);
-    } else if (a === 'cost-edit') { ui.costEdit = id; rerender(); const f = $('#vm-cost-form'); if (f) f.scrollIntoView({ block: 'start' }); }
+    } else if (a === 'pay-hide') { setHidden([...hiddenTx(), b.dataset.tx]); toast('Ausgeblendet. In der Finanzen-App bleibt die Buchung.'); }
+    else if (a === 'pay-hide-all') { const l = unassigned(+b.dataset.y); setHidden([...hiddenTx(), ...l.map(x => x.id)]); toast(`${l.length} Buchungen ausgeblendet.`); }
+    else if (a === 'pay-unhide') { const h = hiddenTx(); h.delete(b.dataset.tx); setHidden([...h]); }
+    else if (a === 'pay-show-hidden') { ui.showHidden = !ui.showHidden; rerender(); }
+    else if (a === 'cost-edit') { ui.costEdit = id; rerender(); const f = $('#vm-cost-form'); if (f) f.scrollIntoView({ block: 'start' }); }
     else if (a === 'cost-cancel') { ui.costEdit = null; rerender(); }
     else if (a === 'cost-del') { const c = S.fmeta.find(m => m.id === id); if (c && confirm(`„${c.name}“ (${eur(c.amount)}) löschen?`)) { S.deleteFmeta(id); if (ui.costEdit === id) ui.costEdit = null; } }
     else if (a === 'cost-copy') {
@@ -668,6 +680,22 @@
   }
   window.addEventListener('hashchange', () => { const h = fromHash(); if (h && (h.part !== part || (h.obj && h.obj !== ui.obj))) go(h.part, h.obj); });
   window.addEventListener('afterprint', () => { /* Druckansicht bleibt offen, „Zurück“ schließt sie */ });
+
+  // ---------- Seitenleiste am Mac breiter/schmaler ziehen (Breite je Gerät in localStorage 'vm-nav-w', Doppelklick = Standard) ----------
+  const setNavW = w => { if (w) document.body.style.setProperty('--vm-nav', w + 'px'); else document.body.style.removeProperty('--vm-nav'); };
+  setNavW(+lsGet('vm-nav-w') || 0);
+  (function () {
+    const h = document.createElement('div');
+    h.className = 'vm-resize'; h.title = 'Ziehen: Seitenleiste breiter oder schmaler · Doppelklick: Standard';
+    $('#app').appendChild(h);
+    h.addEventListener('pointerdown', e => {
+      e.preventDefault(); h.setPointerCapture(e.pointerId); h.classList.add('on');
+      const move = ev => setNavW(Math.round(Math.min(480, Math.max(170, ev.clientX))));
+      const up = () => { h.classList.remove('on'); h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); lsSet('vm-nav-w', parseInt(getComputedStyle(document.body).getPropertyValue('--vm-nav')) || ''); };
+      h.addEventListener('pointermove', move); h.addEventListener('pointerup', up);
+    });
+    h.addEventListener('dblclick', () => { setNavW(0); lsSet('vm-nav-w', ''); });
+  })();
 
   // ---------- Start ----------
   S.ready.then(() => {
