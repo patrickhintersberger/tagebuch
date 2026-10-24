@@ -194,7 +194,7 @@
     return `<details class="vm-result"${ui.resOpen.has(o.id) ? ' open' : ''} data-id="${esc(o.id)}"><summary>
         <span class="vm-res-n"><small>Am Monatsende</small><b class="${r.result < 0 ? 'neg' : 'pos'}">${sg(r.result)}</b></span>
         <span class="vm-res-n"><small>nach Steuern ≈</small><b class="${r.after < 0 ? 'neg' : 'pos'}">${sg(r.after)}</b></span>
-        <span class="vm-res-n"><small>ohne Tilgung</small><b class="${r.profit < 0 ? 'neg' : 'pos'}">${sg(r.profit)}</b></span>
+        <span class="vm-res-n" title="Nach Steuern, aber die Tilgung zählt nicht als Ausgabe (sie baut dein Eigenkapital auf)"><small>nach Steuern ohne Tilgung</small><b class="${r.profit - r.tax < 0 ? 'neg' : 'pos'}">${sg(r.profit - r.tax)}</b></span>
         <span class="vm-res-more">${ms('expand_more')}<span>Details</span></span>
         ${r.value != null ? `<span class="vm-res-eq">Wert ${eur(r.value)} · Kredite ${eur(-r.debt)} · <b>Eigenkapital ${eur(r.value - r.debt)}</b>${r.value ? ` (${Math.round((r.value - r.debt) / r.value * 100)} %)` : ''}</span>`
           : `<span class="vm-res-eq">Vermögenswert noch nicht verknüpft – unter „Ändern“ auswählen.</span>`}</summary>
@@ -208,6 +208,7 @@
       ${r.afa ? `<div class="ms-row"><span>davon Abschreibung (AfA) ${eur(o.afa)} im Jahr</span><b>${eur(-r.afa)}</b></div>` : ''}
       ${line(r.tax >= 0 ? `Steuer darauf (${pctTxt(r.rate)})` : `Steuerersparnis (${pctTxt(r.rate)})`, -r.tax)}
       ${line('Bleibt nach Steuern ungefähr', r.after, 'tot')}
+      ${r.tilg ? line('+ Tilgung (baut dein Eigenkapital auf)', r.tilg) + line('Vermögenszuwachs pro Monat (nach Steuern)', r.after + r.tilg, 'tot') : ''}
       <form class="vm-taxrate" data-vm-form="taxrate"><label>Dein Steuersatz <input name="rate" inputmode="decimal" value="${esc(String(r.rate).replace('.', ','))}"> %</label><button class="btn ghost small">Übernehmen</button></form>
       <p class="hint">Grober Rahmen, keine Steuerberatung. Absetzbar: Kosten und Zinsen, nicht die Tilgung (die baut Vermögen auf).${r.afa ? '' : ' Abschreibung (AfA) fehlt noch – unter „Ändern“ eintragen.'}</p>
       </div>
