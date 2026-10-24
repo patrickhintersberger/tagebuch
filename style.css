@@ -903,3 +903,41 @@ img.missing { opacity: .35; }
 .ms-newacc { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .ms-newacc input[name="name"] { flex: 1 1 140px; }
 .ms-newacc input[name="bal"] { flex: 0 0 110px; text-align: right; }
+.fin-catlink { border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.fin-catlink:hover { color: var(--accent); }
+.fin-table tr.on th, .fin-table tr.on td { background: var(--accent-soft); }
+.fin-twin { color: var(--danger); font-weight: 600; }
+
+/* Finanzen als eigene App (finanzen.html) */
+.fin-app .page { max-width: 1100px; }
+.fin-app .nav .brand img { flex: none; }
+.fin-pops { position: absolute; z-index: 2500; top: calc(env(safe-area-inset-top, 0px) + 10px); left: 10px; right: 10px; pointer-events: none; display: flex; justify-content: flex-end; }
+.fin-pop-box { pointer-events: auto; width: min(100%, 400px); background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 10px 12px; animation: fin-pop-in .25s ease-out; }
+@keyframes fin-pop-in { from { opacity: 0; transform: translateY(-12px); } }
+.fin-pop-box header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.fin-pop-box .row-btns { margin-top: 8px; }
+.fin-pop { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+.fin-pop-ic { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none; }
+.fin-pop-ic.out { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); }
+.fin-pop-ic.in { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.fin-pop-ic .ms { font-size: 20px; }
+.fin-pop-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fin-pop-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fin-pop-main small { color: var(--ink-3); font-size: 12px; }
+.fin-pop-amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fin-pop-amt.neg { color: var(--danger); } .fin-pop-amt.pos { color: var(--ok); }
+@media (min-width: 900px) { .fin-pops { left: 242px; top: 16px; right: 16px; } }
+.fin-app { --accent: #12936a; --accent-soft: #e0f4ea; }
+@media (prefers-color-scheme: dark) { .fin-app { --accent: #4fd19a; --accent-soft: #1d3a2e; } }
+/* Handy: feste Reiterleiste unten statt des Aufklapp-Menüs von Daily */
+@media (max-width: 899px) {
+  .fin-app #main { top: 0; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); }
+  .fin-app .nav { top: auto; bottom: 0; left: 0; right: 0; width: auto; height: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); flex-direction: row; gap: 0; padding: 0 0 env(safe-area-inset-bottom, 0px); border-right: 0; border-top: 1px solid var(--line); transform: none; overflow: visible; box-shadow: none; }
+  .fin-app .nav .brand, .fin-app .nav .nav-desk { display: none; }
+  .fin-app .nav button { flex: 1; flex-direction: column; justify-content: center; gap: 2px; height: auto; padding: 0; border-radius: 0; font-size: 11px; color: var(--ink-3); background: none; }
+  .fin-app .nav button[aria-current="page"] { color: var(--accent); background: none; }
+  .fin-app .nav .nav-settings { margin-top: 0; }
+  .fin-app .nav .sync-dot { position: absolute; top: 9px; left: calc(50% + 6px); border: 2px solid var(--surface); }
+  .fin-app .page { padding-top: calc(env(safe-area-inset-top, 0px) + 14px); }
+  .fin-app .toast { bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 20px); }
+}

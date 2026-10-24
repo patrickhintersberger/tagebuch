@@ -1267,14 +1267,19 @@
       names.forEach(n => grid[n].forEach((v, i) => { totals[i] += v; }));
       const row = (name, vals, cls) => {
         const total = vals.reduce((s, v) => s + v, 0);
-        return `<tr class="${cls || ''}"><th>${esc(name)}</th>${vals.map((v, i) => `<td class="${ui.month === i ? 'sel' : ''}">${v ? eur0(sign * v) : ''}</td>`).join('')}<td class="sum">${eur0(sign * total)}</td><td class="avg">${eur0(sign * total / nMonths)}</td></tr>`;
+        const head = cls ? esc(name) : `<button class="fin-catlink" data-fin="catf" data-c="${esc(name)}" title="Buchungen dieser Kategorie zeigen">${esc(name)}</button>`;
+        return `<tr class="${cls || ''}${ui.filter === 'cat:' + name ? ' on' : ''}"><th>${head}</th>${vals.map((v, i) => `<td class="${ui.month === i ? 'sel' : ''}">${v ? eur0(sign * v) : ''}</td>`).join('')}<td class="sum">${eur0(sign * total)}</td><td class="avg">${eur0(sign * total / nMonths)}</td></tr>`;
       };
       return `<tr class="grp"><th colspan="15">${label}</th></tr>${names.map(n => row(n, grid[n])).join('')}${row(label + ' gesamt', totals, 'tot')}`;
     }).join('');
 
     // Buchungsliste
-    const listSrc = (ui.filter === 'open' ? open : tx.filter(t => t.date.startsWith(ui.year) && inMonth(t))).sort((a, b) => b.date.localeCompare(a.date));
+    // Kategorie aus der Jahresübersicht angetippt: nur deren Buchungen im gewählten Zeitraum
+    const catF = (ui.filter || '').startsWith('cat:') ? ui.filter.slice(4) : null;
+    const listSrc = (ui.filter === 'open' ? open : tx.filter(t => t.date.startsWith(ui.year) && inMonth(t) && (!catF || t.cat === catF))).sort((a, b) => b.date.localeCompare(a.date));
     const shown = listSrc.slice(0, 200);
+    // möglicherweise doppelt: gleicher Betrag innerhalb von 3 Tagen
+    const twin = t => shown.some(o => o.id !== t.id && o.amount === t.amount && Math.abs(Date.parse(o.date) - Date.parse(t.date)) <= 3 * 864e5);
     const options = cur => `<option value="">Ohne Kategorie</option>${GROUPS.map(([g, label]) => `<optgroup label="${label}">${CATS.filter(c => c.g === g).map(c => `<option${c.name === cur ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}`;
     const how = { hand: 'von Hand', regel: 'Regel', finanzguru: 'Finanzguru', auto: 'automatisch' };
 
@@ -1299,10 +1304,11 @@
       ${chart(yearRows)}
       <h2 class="ct-h">Jahresübersicht ${esc(ui.year)}</h2>
       <div class="ct-table fin-table"><table><thead><tr><th></th>${MONTHS.map((m, i) => `<th class="${ui.month === i ? 'sel' : ''}">${m}${src[i] ? `<small title="${src[i] === 'N' ? 'Werte aus der Numbers-Jahresübersicht' : 'Werte aus den Buchungen'}">${src[i] === 'N' ? 'Numbers' : 'Buchungen'}</small>` : ''}</th>`).join('')}<th>Gesamt</th><th>Ø Monat</th></tr></thead><tbody>${table || '<tr><td colspan="15" class="hint">Noch nichts zugeordnet.</td></tr>'}</tbody></table></div>
-      <h2 class="ct-h">Buchungen</h2>
-      <div class="chips"><button class="chip" aria-pressed="${ui.filter === 'open'}" data-fin="filter" data-f="open">Ohne Kategorie (${open.length})</button><button class="chip" aria-pressed="${ui.filter === 'all'}" data-fin="filter" data-f="all">Alle · ${esc(period)}</button></div>
+      <h2 class="ct-h" id="fin-buchungen">Buchungen</h2>
+      <div class="chips"><button class="chip" aria-pressed="${ui.filter === 'open'}" data-fin="filter" data-f="open">Ohne Kategorie (${open.length})</button><button class="chip" aria-pressed="${ui.filter === 'all'}" data-fin="filter" data-f="all">Alle · ${esc(period)}</button>${catF ? `<button class="chip" aria-pressed="true" data-fin="filter" data-f="all" title="Kategorie-Filter aufheben">„${esc(catF)}“ · ${esc(period)} · ${listSrc.length} · ${eur(listSrc.reduce((s, t) => s + t.amount, 0))} ×</button>` : ''}</div>
+      ${catF ? '<p class="hint">Stimmt eine Zuordnung nicht, wähle rechts die richtige Kategorie und für künftige Buchungen derselben Firma „Immer so“. „möglicherweise doppelt“: gleicher Betrag innerhalb von 3 Tagen – mit „Doppelt“ ausblenden.</p>' : ''}
       ${shown.length ? `<div class="list fin-list">${shown.map(t => `<div class="fin-row" data-id="${esc(t.id)}">
-          <div class="fin-main"><b>${esc(t.payee || t.text || 'Ohne Namen')}</b><small>${new Date(t.date).toLocaleDateString('de-DE')}${t.account ? ' · ' + esc(t.account) : ''}${t.fgCat ? ' · ' + esc(t.fgCat) : ''}${t.note ? ' · ' + esc(t.note) : ''}</small></div>
+          <div class="fin-main"><b>${esc(t.payee || t.text || 'Ohne Namen')}</b><small>${new Date(t.date).toLocaleDateString('de-DE')}${t.account ? ' · ' + esc(t.account) : ''}${t.fgCat ? ' · ' + esc(t.fgCat) : ''}${t.note ? ' · ' + esc(t.note) : ''}${twin(t) ? ' · <span class="fin-twin">möglicherweise doppelt</span>' : ''}</small></div>
           <b class="fin-amt ${t.amount < 0 ? 'neg' : 'pos'}">${eur(t.amount)}</b>
           <div class="fin-cat"><select data-fin="cat" aria-label="Kategorie">${options(t.cat)}</select>${t.how && t.how !== 'hand' ? `<small>${how[t.how] || ''}</small>` : ''}
           ${t.payee ? `<button class="chip" data-fin="rule" title="Alle Buchungen von „${esc(t.payee)}“ künftig so zuordnen">Immer so</button>` : ''}<button class="chip" data-fin="dup" title="Diese Buchung ist doppelt – ausblenden">Doppelt</button></div>
@@ -1392,6 +1398,7 @@
     if (a === 'year') { ui.year = b.dataset.y; ui.month = null; ui.msg = ''; rerender(); }
     else if (a === 'month') { ui.month = b.dataset.m === '' ? null : +b.dataset.m; ui.msg = ''; rerender(); }
     else if (a === 'filter') { ui.filter = b.dataset.f; rerender(); }
+    else if (a === 'catf') { ui.filter = ui.filter === 'cat:' + b.dataset.c ? 'all' : 'cat:' + b.dataset.c; rerender(); const h = document.getElementById('fin-buchungen'); if (h && ui.filter !== 'all') h.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     else if (a === 'dup' || a === 'undup') {
       const id = b.dataset.id || (b.closest('.fin-row, .fin-mtx') || {}).dataset.id;
       const t = S.finance.find(x => x.id === id);
@@ -1685,5 +1692,12 @@
     }
   });
 
-  window.TB_FINANZEN = { view, CATS, _test: { parseCSV, toCents, toISO, categorize, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth, mpCalc, mpSheet } };
+  // Neue Bankbuchungen seit einem Zeitpunkt (für die Pop-ups der Finanzen-App), ohne erkannte Doppelungen
+  function newBank(since) {
+    const hide = hiddenBank(S.finance);
+    return S.finance.filter(t => (t.id || '').startsWith('eb-') && (t.createdAt || 0) > since && !hide.has(t.id)).sort((a, b) => b.date.localeCompare(a.date));
+  }
+  // Übersicht auf den Monat einer Buchung stellen, damit man sie unten in der Liste findet
+  function showBookings(iso) { ui.year = iso.slice(0, 4); ui.month = +iso.slice(5, 7) - 1; ui.filter = 'all'; ui.msg = ''; }
+  window.TB_FINANZEN = { view, CATS, newBank, showBookings, pull: () => pullBank(false).then(n => { if (n) rerender(); return n; }), _test: { parseCSV, toCents, toISO, categorize, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth, mpCalc, mpSheet } };
 })();
