@@ -1277,3 +1277,63 @@ img.missing { opacity: .35; }
 .vp-legend { display: flex; gap: 14px; font-size: 13px; color: var(--ink-2); margin-bottom: 8px; }
 .vp-legend i { display: inline-block; width: 12px; height: 4px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
 @media print { .vm-noprint { display: none !important; } }
+
+/* Finanzen-Erweiterungen (fin-extra.js): Belege, Erstattungen, Steuermappe, Freiheits-Zahl, Rückblick */
+.fx-table table { min-width: 0; font-size: 13px; }
+.fx-table th, .fx-table td { white-space: normal; }
+.fx-table td:first-child, .fx-table td.neg, .fx-table td.pos, .fx-table thead th { white-space: nowrap; }
+.fx-table tbody th { color: var(--ink); font-size: 13px; font-weight: 500; text-align: left; min-width: 120px; }
+.fx-table thead th:nth-child(2) { text-align: left; }
+.fx-table .chip { margin: 2px 2px 2px 0; }
+.fx-table th small, .fx-table td small { display: block; font-size: 11px; font-weight: 400; color: var(--ink-3); }
+.fx-table td:first-child { text-align: left; }
+.fx-table select { max-width: 210px; font-size: 13px; }
+.fx-table tr.fx-old td:nth-child(4) { color: var(--danger); font-weight: 600; }
+.fx-amt { width: 96px; text-align: right; font-variant-numeric: tabular-nums; }
+.fx-print { display: none; }
+.fx-set { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 8px; font-size: 13px; color: var(--ink-2); }
+.fx-set label { display: inline-flex; align-items: center; gap: 4px; }
+.fx-tax-h { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.fx-tax-h b { font-variant-numeric: tabular-nums; }
+.fx-notice a { color: inherit; font-weight: 600; }
+.fin-chart rect.fx-calc { opacity: .45; }
+@media print {
+  html:has(body.fx-printing), body.fx-printing, body.fx-printing #app { background: #fff !important; height: auto !important; overflow: visible !important; position: static !important; }
+  body.fx-printing .nav, body.fx-printing .fin-more, body.fx-printing .fin-pops, body.fx-printing .toast, body.fx-printing .fx-noprint, body.fx-printing .fin-push { display: none !important; }
+  body.fx-printing #main { position: static !important; overflow: visible !important; inset: auto !important; margin: 0 !important; }
+  body.fx-printing .page { padding: 12mm 14mm !important; max-width: none !important; }
+  body.fx-printing .fx-amt { display: none; }
+  body.fx-printing .fx-print { display: inline; }
+  body.fx-printing .set { break-inside: avoid; box-shadow: none; }
+}
+
+/* Daily: Quartalsziele */
+.gl-table td, .gl-table th { vertical-align: middle; }
+.gl-table tbody th { color: var(--ink); font-size: 14.5px; font-weight: 500; white-space: normal; min-width: 130px; }
+.gl-table small { display: block; font-size: 11.5px; color: var(--ink-3); font-weight: 400; }
+.gl-name { all: unset; cursor: pointer; font-weight: 600; display: inline-flex; gap: 6px; align-items: center; }
+.gl-name:hover { color: var(--accent); }
+.gl-bar-cell { min-width: 120px; width: 22%; }
+.gl-bar { position: relative; display: block; height: 10px; border-radius: 6px; background: var(--line); overflow: visible; }
+.gl-bar > i { display: block; height: 100%; border-radius: 6px; background: var(--accent); }
+.gl-bar > em { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink-2); }
+.gl-done .gl-bar > i { background: var(--ok); }
+.gl-behind td:nth-child(4) small { color: var(--danger); font-weight: 600; }
+.gl-links { text-align: left !important; white-space: normal !important; font-size: 13px; }
+.gl-links span { display: block; }
+.gl-links small { display: block; }
+.gl-step { white-space: nowrap; width: 1%; }
+.gl-step .icon-btn { display: inline-flex; }
+.gl-table thead th:nth-child(2), .gl-table thead th:nth-child(5) { text-align: left; }
+.gl-links span { white-space: nowrap; }
+.gl-hlist { display: grid; gap: 6px; margin-bottom: 6px; }
+.gl-hrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.gl-hrow > label:first-child { flex: 1 1 180px; display: inline-flex; gap: 6px; align-items: center; }
+.gl-hrow select { width: auto; }
+.gl-w { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.gl-w input { width: 64px; }
+.tplform .gl-hrow label { flex-direction: row; align-items: center; gap: 6px; font-size: 14px; color: var(--ink); font-weight: 500; }
+.tplform .gl-hrow input[type="checkbox"] { width: 18px; height: 18px; padding: 0; flex: none; }
+.tplform .gl-hrow .gl-w { font-size: 12.5px; color: var(--ink-2); }
+.tplform .gl-hrow .gl-w input { width: 70px; }
+.tplform h4 { margin: 6px 0 0; font-size: 13px; }

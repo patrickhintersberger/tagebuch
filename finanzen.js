@@ -1332,17 +1332,20 @@
   const mpSettings = () => ({ mode: 'fix', rate: 30, ...(S.fmeta.find(m => m.id === 'mp-settings') || {}) });
   const mpLabel = key => `${MONTHS_LONG[+key.slice(5, 7) - 1]}${key.slice(0, 4) !== todayISO().slice(0, 4) ? ` ${key.slice(0, 4)}` : ''}`;
 
-  function planView(counted) {
-    const cur = todayISO().slice(0, 7);
-    const key = ui.mpMonth || addMonthsKey(cur, 1);
+  // Steuer-Einstellungen der Planung (auch für den Rückblick in fin-extra.js)
+  function mpTax(counted) {
     const ts0 = taxSettings();
     const rmV = rentalMonth();
     const rentAuto = rmV ? rmV.vv * 12 : budgetEntries().filter(b => b.g === 'in').reduce((s, b) => s + perMonth(b), 0) * 12 || profitLast12(counted).rent;
     const ts = { ...ts0, mietgewinn: ts0.mietgewinn == null ? rentAuto : ts0.mietgewinn };
-    const sheet = mpSheet(key);
     const ms0 = mpSettings();
-    const tsP = { ...ts, auto: ms0.mode === 'auto' };
-    const rate = ms0.rate / 100;
+    return { ts, tsP: { ...ts, auto: ms0.mode === 'auto' }, rate: ms0.rate / 100, ms0 };
+  }
+  function planView(counted) {
+    const cur = todayISO().slice(0, 7);
+    const key = ui.mpMonth || addMonthsKey(cur, 1);
+    const { ts, tsP, rate, ms0 } = mpTax(counted);
+    const sheet = mpSheet(key);
     const c = mpCalc(sheet.lists, tsP, rate);
     const cT = ms0.mode === 'auto' ? null : mpCalc(sheet.lists, { ...ts, auto: true }, rate); // Vergleich nach Tarif
     // Monatsleiste: 1 Monat zurück bis 10 Monate voraus, jeweils mit „bleibt“
@@ -1501,11 +1504,11 @@
       <header class="page-head row"><div><h1>${P === 'jahr' ? 'Jahresübersicht' : P === 'vermoegen' ? 'Vermögen' : 'Übersicht'}</h1><p>${P === 'jahr' ? `Einnahmen und Ausgaben je Kategorie und Monat · ${esc(ui.year)}` : P === 'vermoegen' ? 'Konten, Sachwerte und Kredite' : `Einnahmen, Ausgaben und Buchungen · ${esc(period)}`}</p></div>
         ${P === 'uebersicht' ? `<label class="btn ghost fin-import">${ms('upload')} ${ui.busy ? 'Liest ein …' : 'Datei einlesen'}<input type="file" accept=".csv,.xlsx,.xls,text/csv" multiple hidden data-fin="import"></label>` : ''}</header>
       ${ui.msg ? `<p class="fin-msg">${esc(ui.msg)}${ui.undo ? ` <button class="chip" data-fin="undup" data-id="${esc(ui.undo)}">Rückgängig</button>` : ''}</p>` : ''}
-      ${P === 'uebersicht' ? bankBox() : ''}
+      ${P === 'uebersicht' ? bankBox() + fx('overview') : ''}
       ${!all.length ? `<section class="set"><h3>Noch keine Buchungen</h3><p class="hint">Lies den Finanzguru-Export (Excel) oder eine CSV aus dem Online-Banking über „Datei einlesen“ ein. Mehrfaches Einlesen erzeugt keine doppelten Buchungen.</p></section>` : `
       <div class="chips fin-years">${years.map(y => `<button class="chip" aria-pressed="${y === ui.year}" data-fin="year" data-y="${y}">${y}</button>`).join('')}</div>
       <div class="chips fin-months"><button class="chip" aria-pressed="${ui.month === null}" data-fin="month" data-m="">Ganzes Jahr</button>${MONTHS.map((m, i) => `<button class="chip" aria-pressed="${ui.month === i}" data-fin="month" data-m="${i}">${m}</button>`).join('')}</div>
-      ${P === 'vermoegen' ? `${wealthView(tx)}<p class="hint">Kredite mit Tilgungsplan pflegst du im Bereich „Kredite“.</p>` : ''}
+      ${P === 'vermoegen' ? `${wealthView(tx)}${fx('wealth')}<p class="hint">Kredite mit Tilgungsplan pflegst du im Bereich „Kredite“.</p>` : ''}
       ${P === 'uebersicht' ? `<section class="fin-kpis">
         <div><span>Einnahmen</span><b>${eur0(income)}</b></div>
         <div><span>Ausgaben privat</span><b>${eur0(out)}</b></div>
@@ -1529,7 +1532,8 @@
           <b class="fin-amt ${t.amount < 0 ? 'neg' : 'pos'}">${eur(t.amount)}${t.full ? `<small>von ${eur(t.full)}</small>` : ''}</b>
           <div class="fin-cat">${t.repay ? `<span class="fin-tag">Rückzahlung von ${esc(t.repay)}</span><button class="chip" data-fin="repay-del">Doch keine Rückzahlung</button>` : `<select data-fin="cat" aria-label="Kategorie">${options(t.cat)}</select>${t.how && t.how !== 'hand' ? `<small>${how[t.how] || ''}</small>` : ''}
           ${t.payee ? `<button class="chip" data-fin="rule" title="Alle Buchungen von „${esc(t.payee)}“ künftig so zuordnen">Immer so</button>` : ''}`}<button class="chip" data-fin="dup" title="Diese Buchung ist doppelt – ausblenden">Doppelt</button>
-          ${t.amount < 0 || t.full ? `<button class="chip" data-fin="split-open" title="Einen Teil übernimmt jemand anderes">Teilen</button>` : !t.repay ? `<button class="chip" data-fin="split-open" title="Jemand zahlt dir seinen Anteil zurück">Rückzahlung</button>` : ''}</div>
+          ${t.amount < 0 || t.full ? `<button class="chip" data-fin="split-open" title="Einen Teil übernimmt jemand anderes">Teilen</button>` : !t.repay ? `<button class="chip" data-fin="split-open" title="Jemand zahlt dir seinen Anteil zurück">Rückzahlung</button>` : ''}${fx('rowChips', t)}</div>
+          ${fx('rowExtra', t)}
           ${(t.split || []).length ? `<div class="fin-split-tags">${t.split.map((x, i) => `<span class="fin-tag">${esc(x.who)} übernimmt ${eur(x.a)} <button class="fin-x" data-fin="split-del" data-i="${i}" aria-label="Anteil ${esc(x.who)} löschen">×</button></span>`).join('')}</div>` : ''}
           ${ui.splitOpen === t.id ? splitForm(t) : ''}
         </div>`).join('')}</div>${listSrc.length > shown.length ? `<p class="hint">Es werden die neuesten 200 von ${listSrc.length} angezeigt.</p>` : ''}` : `<p class="hint">${ui.filter === 'open' ? 'Alle Buchungen haben eine Kategorie.' : 'Keine Buchungen im gewählten Zeitraum.'}</p>`}
@@ -1608,6 +1612,17 @@
     el.blur();
     setTimeout(() => msAddRow(l), 10);
   });
+
+  // Erweiterungen aus fin-extra.js (Belege, Erstattungen, Steuer-Sammelmappe, Freiheits-Zahl); fehlt die Datei, bleibt es leer
+  const fx = (hook, ...args) => { const X = window.TB_FIN_EXTRA; return X && X.hooks[hook] ? X.hooks[hook](...args) : ''; };
+  // Buchungen ohne Doppelungen, dazu „counted“: Monate aus der Numbers-Jahresübersicht ersetzen dort die Buchungen
+  function dataSets() {
+    const all = enriched();
+    const tx = all.filter(t => t.kind !== 'summary');
+    const sums = all.filter(t => t.kind === 'summary');
+    const nm = new Set(sums.map(t => t.date.slice(0, 7)));
+    return { all, tx, counted: [...sums, ...tx.filter(t => !nm.has(t.date.slice(0, 7)))] };
+  }
 
   // ---------- Bedienung ----------
   function rerender() { const main = $('#main'); if (main && $('.fin', main)) view(main, ui.part); }
@@ -1995,5 +2010,8 @@
   }
   // Übersicht auf den Monat einer Buchung stellen, damit man sie unten in der Liste findet
   function showBookings(iso) { ui.year = iso.slice(0, 4); ui.month = +iso.slice(5, 7) - 1; ui.filter = 'all'; ui.msg = ''; }
-  window.TB_FINANZEN = { view, enriched, CATS, debts, debtsHtml, newBank, showBookings, bankCfg, pull: () => pullBank(false).then(n => { if (n) rerender(); return n; }), _test: { parseCSV, toCents, toISO, categorize, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth, mpCalc, mpSheet, loanAt, loanEnd } };
+  // Bausteine für fin-extra.js
+  const lib = { S, esc, ms, eur, MONTHS, MONTHS_LONG, CATS, GROUPS, catGroup, norm, tokens, parseEuro, todayISO, monthEnd, addMonthsKey, monthLabel, dataSets, enriched,
+    balanceIndex, acctMeta, acctLabel, worthAt, budgetEntries, perMonth, mpSheet, mpSaved, mpCalc, mpTax, UST_RATE, REVENUE_CAT, ui, rerender };
+  window.TB_FINANZEN = { lib, view, enriched, CATS, debts, debtsHtml, newBank, showBookings, bankCfg, pull: () => pullBank(false).then(n => { if (n) rerender(); return n; }), _test: { parseCSV, toCents, toISO, categorize, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth, mpCalc, mpSheet, loanAt, loanEnd } };
 })();

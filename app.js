@@ -556,6 +556,108 @@
     if (val) val.addEventListener('change', () => S.setLog(h.id, date, parseFloat(val.value) || 0));
   }
 
+  // ---------- Ansicht: Ziele (Quartal) ----------
+  // Quartalsziele mit Fortschritt. Sie liegen bei den Identitäts-Runden (S.identity, eigene Art 'goal', Datei identity.json):
+  // {id, kind: 'goal', q: '2026-Q4', name, icon, target, unit, done (von Hand geschafft), links: [{h (Gewohnheit), m, w}], note, order}.
+  // Fortschritt = von Hand + je verknüpfter Gewohnheit im Quartal: m 'days' = erfüllte Tage × w (Standard 1),
+  // m 'sum' = Summe der Tageswerte (z. B. km). „Soll heute“ = Ziel × verstrichener Anteil des Quartals.
+  const qOf = s => `${s.slice(0, 4)}-Q${Math.floor((+s.slice(5, 7) - 1) / 3) + 1}`;
+  const qStart = q => `${q.slice(0, 4)}-${pad((+q.slice(6) - 1) * 3 + 1)}-01`;
+  const qEnd = q => { const d = new Date(+q.slice(0, 4), (+q.slice(6)) * 3, 0); return iso(d); };
+  const qShift = (q, n) => { const i = +q.slice(0, 4) * 4 + (+q.slice(6) - 1) + n; return `${Math.floor(i / 4)}-Q${(i % 4) + 1}`; };
+  const Q_MONTHS = ['Jan–Mär', 'Apr–Jun', 'Jul–Sep', 'Okt–Dez'];
+  const qLabel = q => `Q${q.slice(6)} ${q.slice(0, 4)} (${Q_MONTHS[+q.slice(6) - 1]})`;
+  const goalsOf = q => S.identity.filter(x => x.kind === 'goal' && x.q === q).sort((a, b) => (a.order || 0) - (b.order || 0) || (a.createdAt || 0) - (b.createdAt || 0));
+  const num = v => (Math.round(v * 10) / 10).toLocaleString('de-DE', { maximumFractionDigits: 1 });
+  function goalProgress(g, idx) {
+    const today = todayISO(), from = qStart(g.q), to = qEnd(g.q) < today ? qEnd(g.q) : today;
+    const parts = (g.links || []).map(l => {
+      const h = S.habit(l.h);
+      if (!h) return null;
+      const days = idx.get(h.id) || new Map();
+      let n = 0;
+      for (let d = from > hbStart(h) ? from : hbStart(h); d <= to; d = addDays(d, 1)) {
+        if (l.m === 'sum') n += h.kind === 'avoid' ? 0 : days.get(d) || 0;
+        else if (hbDone(h, days.get(d))) n++;
+      }
+      return { h, l, n, v: l.m === 'sum' ? n : n * (+l.w || 1) };
+    }).filter(Boolean);
+    const v = (+g.done || 0) + parts.reduce((s, p) => s + p.v, 0);
+    const total = Math.max(1, Math.round((parse(qEnd(g.q)) - parse(from)) / 864e5) + 1);
+    const passed = today < from ? 0 : today > qEnd(g.q) ? total : Math.round((parse(today) - parse(from)) / 864e5) + 1;
+    const target = +g.target || 1;
+    return { v, parts, target, pct: Math.min(100, Math.round(v / target * 100)), soll: target * passed / total, passed, total };
+  }
+  function viewGoals(main) {
+    const q = ui.glQ || (ui.glQ = qOf(todayISO()));
+    const idx = habitIndex();
+    const list = goalsOf(q).map(g => ({ g, p: goalProgress(g, idx) }));
+    const cur = qOf(todayISO());
+    const rows = list.map(({ g, p }) => {
+      const reached = p.v >= p.target;
+      const behind = !reached && q === cur && p.v < p.soll - 1e-9;
+      const tempo = reached ? '✓ geschafft' : q > cur ? 'noch nicht begonnen' : q < cur ? `${num(p.target - p.v)} gefehlt` : behind ? `${num(p.soll - p.v)} hinter dem Plan` : 'im Plan';
+      return `<tr class="${reached ? 'gl-done' : behind ? 'gl-behind' : ''}">
+        <th><button class="gl-name" data-act="gl-open" data-id="${esc(g.id)}">${g.icon ? `<span class="gl-ico">${esc(g.icon)}</span>` : ''}${esc(g.name)}</button>${g.note ? `<small>${esc(g.note)}</small>` : ''}</th>
+        <td class="gl-bar-cell"><i class="gl-bar"><i style="width:${p.pct}%"></i>${q === cur ? `<em style="left:${Math.min(100, Math.round(p.soll / p.target * 100))}%" title="Soll heute"></em>` : ''}</i></td>
+        <td><b>${num(p.v)}</b> / ${num(p.target)}${g.unit ? ' ' + esc(g.unit) : ''}<small>${p.pct} %</small></td>
+        <td>${q === cur ? num(p.soll) : '–'}<small>${esc(tempo)}</small></td>
+        <td class="gl-links">${p.parts.length ? p.parts.map(x => `<span>${esc(x.h.icon || '✅')} ${esc(x.h.name)} <small>${x.l.m === 'sum' ? `${num(x.n)}${x.h.unit ? ' ' + esc(x.h.unit) : ''}` : `${x.n} ${x.n === 1 ? 'Tag' : 'Tage'}${(+x.l.w || 1) !== 1 ? ` × ${num(+x.l.w)}` : ''}`}</small></span>`).join('') : '<small>von Hand</small>'}</td>
+        <td class="gl-step"><button class="icon-btn" data-act="gl-step" data-id="${esc(g.id)}" data-d="-1" aria-label="Eins weniger">${ms('remove')}</button><button class="icon-btn" data-act="gl-step" data-id="${esc(g.id)}" data-d="1" aria-label="Eins mehr">${ms('add')}</button></td>
+      </tr>`;
+    }).join('');
+    const reached = list.filter(x => x.p.v >= x.p.target).length;
+    const passed = list[0] ? list[0].p : goalProgress({ q, target: 1 }, idx);
+    main.innerHTML = `<div class="page wide">
+      <header class="page-head row"><div><h1>Ziele</h1><p>${esc(qLabel(q))}${list.length ? ` · ${reached} von ${list.length} geschafft` : ''}${q === cur ? ` · Tag ${passed.passed} von ${passed.total}` : ''}</p></div>
+        <div class="row-btns"><button class="icon-btn" data-act="gl-q" data-d="-1" aria-label="Voriges Quartal">${ms('chevron_left')}</button>${q !== cur ? '<button class="btn ghost" data-act="gl-q" data-d="0">Dieses Quartal</button>' : ''}<button class="icon-btn" data-act="gl-q" data-d="1" aria-label="Nächstes Quartal">${ms('chevron_right')}</button><button class="btn" data-act="gl-new">${ms('add')} Ziel</button></div></header>
+      ${list.length ? `<div class="ct-table gl-table"><table><thead><tr><th>Ziel</th><th>Fortschritt</th><th>Stand</th><th>Soll heute</th><th>Zählt mit</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+        <p class="hint">Der Strich im Balken zeigt, wo du nach der verstrichenen Zeit im Quartal stehen solltest. Mit ＋/− zählst du von Hand dazu; verknüpfte Gewohnheiten zählen jeden erfüllten Tag (oder ihre Menge, z. B. km) von selbst.</p>`
+        : empty('trending_up', 'Noch keine Ziele für dieses Quartal', 'Lege ein Ziel an, zum Beispiel „50× Sport“ – und verknüpfe die Gewohnheit „Sport“, dann zählt jeder erledigte Tag mit.')}
+      ${!list.length && goalsOf(qShift(q, -1)).length ? `<div class="row-btns"><button class="btn ghost" data-act="gl-copy">Ziele aus ${esc(qLabel(qShift(q, -1)))} übernehmen</button></div>` : ''}
+    </div>`;
+    ui.built = 'goals';
+  }
+  let glEdit = null;
+  function openGoal(id) {
+    const g = id ? S.identity.find(x => x.id === id && x.kind === 'goal') : null;
+    glEdit = id || 'new';
+    const d = g || { name: '', icon: '', target: '', unit: '', q: ui.glQ || qOf(todayISO()), done: 0, links: [], note: '' };
+    const cur = qOf(todayISO());
+    const qs = [...new Set([qShift(cur, -1), cur, qShift(cur, 1), qShift(cur, 2), d.q])].sort();
+    const link = h => (d.links || []).find(l => l.h === h.id);
+    const o = $('#overlay');
+    o.hidden = false;
+    o.innerHTML = `<div class="sheet" role="dialog" aria-label="Ziel">
+      <header class="sheet-head"><button class="icon-btn" data-act="set-close" aria-label="Zurück">${ms('arrow_back')}</button><b>${g ? esc(g.name) : 'Neues Ziel'}</b></header>
+      <div class="sheet-body"><section class="set"><h3>${g ? 'Bearbeiten' : 'Quartalsziel anlegen'}</h3>
+        <form id="gl-form" class="tplform">
+          <div class="hb-f2"><input name="icon" type="text" maxlength="4" placeholder="🎯" value="${esc(d.icon || '')}" aria-label="Symbol (Emoji)"><input name="name" type="text" placeholder="Ziel, z.B. 50× Sport" value="${esc(d.name)}" required></div>
+          <div class="hb-f3"><label>Zielwert<input name="target" type="number" inputmode="decimal" min="0" step="any" value="${esc(d.target)}" placeholder="z.B. 50" required></label>
+            <label>Einheit<input name="unit" type="text" placeholder="mal, km, Bücher …" value="${esc(d.unit || '')}"></label>
+            <label>Quartal<select name="q">${qs.map(x => `<option value="${x}"${x === d.q ? ' selected' : ''}>${esc(qLabel(x))}</option>`).join('')}</select></label></div>
+          <div class="hb-f3"><label>Von Hand geschafft<input name="done" type="number" inputmode="decimal" min="0" step="any" value="${esc(d.done || 0)}"></label></div>
+          <h4>Gewohnheiten, die mitzählen</h4>
+          ${S.habits.filter(h => !h.archived).length ? `<div class="gl-hlist">${S.habits.filter(h => !h.archived).map(h => { const l = link(h);
+            return `<div class="gl-hrow"><label><input type="checkbox" name="h" value="${esc(h.id)}"${l ? ' checked' : ''}> ${esc(h.icon || '✅')} ${esc(h.name)}</label>
+              <select name="m-${esc(h.id)}" aria-label="Wie zählt ${esc(h.name)}"><option value="days"${!l || l.m !== 'sum' ? ' selected' : ''}>jeder erfüllte Tag</option>${h.kind !== 'avoid' ? `<option value="sum"${l && l.m === 'sum' ? ' selected' : ''}>Menge${h.unit ? ' (' + esc(h.unit) + ')' : ''}</option>` : ''}</select>
+              <label class="gl-w">zählt<input name="w-${esc(h.id)}" type="number" inputmode="decimal" min="0" step="any" value="${esc(l && l.w ? l.w : 1)}" aria-label="Wert je Tag"></label></div>`; }).join('')}</div>
+            <p class="hint">„jeder erfüllte Tag“ zählt pro Tag den Wert (Standard 1). „Menge“ zählt die eingetragenen Werte, z. B. gelaufene km.</p>` : '<p class="hint">Noch keine Gewohnheiten – das Ziel zählt dann nur von Hand.</p>'}
+          <input name="note" type="text" placeholder="Notiz, z.B. warum dir das wichtig ist" value="${esc(d.note || '')}">
+          <div class="row-btns">${g ? `<button type="button" class="btn danger ghost" data-act="gl-delete" data-id="${esc(g.id)}">Löschen</button>` : ''}<button class="btn">Speichern</button></div>
+        </form></section></div></div>`;
+    $('#gl-form').addEventListener('submit', ev => {
+      ev.preventDefault();
+      const f = new FormData(ev.target);
+      const n = k => { const v = parseFloat(String(f.get(k) || '').replace(',', '.')); return isFinite(v) ? v : 0; };
+      const links = f.getAll('h').map(h => ({ h: String(h), m: String(f.get('m-' + h) || 'days'), w: n('w-' + h) || 1 }));
+      S.saveIdentity({ ...(g || { kind: 'goal', order: Date.now() }), kind: 'goal', name: String(f.get('name')).trim(), icon: String(f.get('icon')).trim(), target: n('target') || 1,
+        unit: String(f.get('unit')).trim(), q: String(f.get('q')), done: n('done'), links, note: String(f.get('note')).trim() });
+      ui.glQ = String(f.get('q'));
+      closeSettings(); toast('Ziel gespeichert');
+    });
+  }
+
   // ---------- Wochen-Review automatisch ----------
   // Baut das Wochen-Review nach Patricks Vorlage (Sonntag bis Samstag) und übernimmt aus den Abendroutinen jedes Tages
   // die Antworten: was gut lief, was störte, wie es sich anfühlte, Erkenntnisse, was anders laufen sollte, Glückstag.
@@ -1189,9 +1291,9 @@
   }
 
   // ---------- Rahmen ----------
-  const views = { timeline: viewTimeline, calendar: viewCalendar, memories: viewMemories, attachments: viewAttachments, tags: viewTags, countries: viewCountries, habits: viewHabits, bucket: viewBucket, life: viewLife,
+  const views = { timeline: viewTimeline, calendar: viewCalendar, memories: viewMemories, attachments: viewAttachments, tags: viewTags, countries: viewCountries, habits: viewHabits, goals: viewGoals, bucket: viewBucket, life: viewLife,
     ...Object.fromEntries(Object.keys(window.TB_IDENTITAET.VIEWS).map(k => [k, main => { window.TB_IDENTITAET.view(main, k); ui.built = k; }])), templates: viewTemplates, share: viewShare };
-  const TITLES = { calendar: 'Kalender', timeline: 'Zeitleiste', map: 'Karte', travel: 'Reisekarte', attachments: 'Anhänge', tags: 'Tags', countries: 'Länderzähler', memories: 'An diesem Tag', habits: 'Gewohnheiten', bucket: 'Bucket-Liste', life: 'Lebenszeit', ...Object.fromEntries(Object.entries(window.TB_IDENTITAET.VIEWS).map(([k, v]) => [k, v[0]])), templates: 'Vorlagen', share: 'Reisen freigeben' };
+  const TITLES = { calendar: 'Kalender', timeline: 'Zeitleiste', map: 'Karte', travel: 'Reisekarte', attachments: 'Anhänge', tags: 'Tags', countries: 'Länderzähler', memories: 'An diesem Tag', habits: 'Gewohnheiten', goals: 'Ziele', bucket: 'Bucket-Liste', life: 'Lebenszeit', ...Object.fromEntries(Object.entries(window.TB_IDENTITAET.VIEWS).map(([k, v]) => [k, v[0]])), templates: 'Vorlagen', share: 'Reisen freigeben' };
   function render() {
     $$('#nav [data-nav]').forEach(b => b.setAttribute('aria-current', b.dataset.nav === ui.view ? 'page' : 'false'));
     const isMap = ui.view === 'map';
@@ -2089,6 +2191,17 @@
       S.setLog(h.id, date, v); $('#hb-val').value = v;
     },
     'hb-full': () => { const h = S.habit(hbEdit); if (!h) return; S.setLog(h.id, ui.hbDate > todayISO() ? todayISO() : ui.hbDate, h.target || 1); closeSettings(); },
+    'gl-new': () => openGoal(null),
+    'gl-open': el => openGoal(el.dataset.id),
+    'gl-q': el => { ui.glQ = +el.dataset.d ? qShift(ui.glQ || qOf(todayISO()), +el.dataset.d) : qOf(todayISO()); render(); },
+    'gl-step': el => { const g = S.identity.find(x => x.id === el.dataset.id); if (g) S.saveIdentity({ ...g, done: Math.max(0, (+g.done || 0) + +el.dataset.d) }); },
+    'gl-delete': el => { if (!confirm('Dieses Ziel löschen?')) return; S.deleteIdentity(el.dataset.id); closeSettings(); },
+    'gl-copy': () => {
+      // gleiche Ziele ins neue Quartal, Fortschritt von Hand beginnt bei 0
+      const q = ui.glQ || qOf(todayISO());
+      goalsOf(qShift(q, -1)).forEach(g => { const { id, createdAt, updatedAt, ...rest } = g; S.saveIdentity({ ...rest, q, done: 0 }); }); // eslint-disable-line no-unused-vars
+      toast('Ziele übernommen');
+    },
     'bk-new': () => openBucket(null),
     'bk-open': el => openBucket(el.dataset.id),
     'bk-noop': el => { const i = $('input', el); try { if (i && i.showPicker) i.showPicker(); } catch {} },
