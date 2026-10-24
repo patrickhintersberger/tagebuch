@@ -303,8 +303,8 @@
   // Bereiche: Übersicht (alle Immobilien) oder eine Immobilie mit den Reitern Zahlungen, Kosten, Abrechnung.
   // Adresse: #uebersicht bzw. #objekt-<id>
   const SUBS = ['zahlungen', 'kosten', 'abrechnung'];
-  const fromHash = () => { const h = location.hash.slice(1); return h.startsWith('objekt-') ? { part: 'objekt', obj: h.slice(7) } : h === 'uebersicht' ? { part: 'uebersicht' } : null; };
-  const start = fromHash() || (lsGet('vm-part') === 'objekt' ? { part: 'objekt', obj: lsGet('vm-obj') || '' } : { part: 'uebersicht' });
+  const fromHash = () => { const h = location.hash.slice(1); return h.startsWith('objekt-') ? { part: 'objekt', obj: h.slice(7) } : h === 'uebersicht' || h === 'rechner' ? { part: h } : null; };
+  const start = fromHash() || (lsGet('vm-part') === 'objekt' ? { part: 'objekt', obj: lsGet('vm-obj') || '' } : lsGet('vm-part') === 'rechner' ? { part: 'rechner' } : { part: 'uebersicht' });
   let part = start.part;
   const ui = { obj: start.obj || lsGet('vm-obj') || '', sub: SUBS.includes(lsGet('vm-sub')) ? lsGet('vm-sub') : 'zahlungen', fold: new Set((lsGet('vm-fold') || '').split(',').filter(Boolean)), payYear: THIS_YEAR, costYear: THIS_YEAR - 1, setYear: THIS_YEAR - 1, form: null, costQ: '', print: null, printAdj: null, costEdit: null, showHidden: false, resOpen: new Set() };
   const curObj = () => { const all = objs(); return all.find(o => o.id === ui.obj) || all[0] || null; };
@@ -588,6 +588,88 @@
       ${adj && r.fc.suggest !== cur.nk ? `<div class="vm-print-bar vm-after"><p class="hint">Die neue Vorauszahlung steht nur im Brief. In der App übernehmen, damit Soll und Prognose stimmen:</p><button class="btn ghost small" data-vm="print-apply" data-from="${nextFrom}" data-nk="${r.fc.suggest}">${ms('check')} ${eur(r.fc.suggest)} ab ${fmt(nextFrom)} eintragen</button></div>` : ''}`;
   }
 
+  // ---------- Rechner: Bierdeckelrechnung ----------
+  // Schnellcheck für ein Angebot: Kaufpreis, Kaltmiete, Wohnfläche → Preis/m², Miete/m², Bruttomietrendite
+  // (Jahreskaltmiete ÷ Kaufpreis) und Kaufpreisfaktor. Letzte Eingaben je Gerät übergreifend in fmeta {id: 'vm-calc', type: 'rcalc'}.
+  const CALC_DEF = { price: 25000000, rent: 85000, area: 62 };
+  const calcData = () => ({ ...CALC_DEF, ...(S.fmeta.find(m => m.id === 'vm-calc') || {}) });
+  const CALC_RANGE = { price: [0, 150000000, 100000], rent: [0, 500000, 500], area: [10, 400, 1] };
+  function calcNums(c) {
+    const yieldPct = c.price > 0 ? c.rent * 12 / c.price * 100 : 0;
+    return { yieldPct, factor: c.rent > 0 ? c.price / (c.rent * 12) : 0, pricePerM2: c.area ? Math.round(c.price / c.area) : 0, rentPerM2: c.area ? Math.round(c.rent / c.area) : 0 };
+  }
+  const RATING = [
+    [5, 'good', 'Gute Mietrendite – das Angebot solltest du dir genauer anschauen.'],
+    [4, 'ok', 'Könnte sich lohnen. Rechne es genauer durch (Kosten, Finanzierung, Steuer).'],
+    [3, 'mid', 'Eher teuer im Verhältnis zur Miete. Lohnt sich meist nur bei besonderer Lage oder Wertsteigerung.'],
+    [-1, 'bad', 'Sehr teuer im Verhältnis zur Miete – rechnet sich als Kapitalanlage kaum.'],
+  ];
+  const pct1 = v => v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
+  function calcView() {
+    const c = calcData(), n = calcNums(c);
+    const [, cls, text] = RATING.find(([min]) => n.yieldPct >= min);
+    const slider = (k, label, unit, per) => {
+      const [min, max, step] = CALC_RANGE[k];
+      const val = k === 'area' ? c[k] : c[k];
+      return `<section class="set vm-calc-card"><div class="vm-calc-row"><span class="vm-calc-label">${label}</span><span class="vm-calc-per" data-calc-per="${k}">${per}</span>
+        <input class="vm-calc-num" data-calc-num="${k}" inputmode="decimal" value="${k === 'area' ? num(val) : de(val)}" aria-label="${label}"><span class="vm-calc-unit">${unit}</span></div>
+        <input type="range" class="vm-range" data-calc="${k}" min="${min}" max="${max}" step="${step}" value="${Math.min(max, Math.max(min, val))}" aria-label="${label} Regler"></section>`;
+    };
+    // Vergleich: eigene Immobilien mit Wert (Finanzen → Vermögen) und aktueller Kaltmiete
+    const own = objs().map(o => {
+      const cold = current(o).reduce((s2, t) => s2 + ((stepAt(t, todayISO()) || steps(t)[0] || {}).cold || 0), 0);
+      const value = o.asset ? assetValue(o.asset) : null;
+      return value && cold ? { o, cold, value, y: cold * 12 / value * 100 } : null;
+    }).filter(Boolean);
+    return `<div class="vm-calc">
+      <section class="vm-calc-head ${cls}"><div class="vm-calc-row"><span>Bruttomietrendite</span><b data-calc-out="yield">${pct1(n.yieldPct)}</b></div>
+        <div class="vm-meter"><i data-calc-out="bar" style="width:${Math.min(100, n.yieldPct / 8 * 100)}%"></i></div>
+        <p data-calc-out="text">${text}</p>
+        <small data-calc-out="factor">Kaufpreisfaktor ${n.factor ? n.factor.toLocaleString('de-DE', { maximumFractionDigits: 1 }) : '–'} · Jahreskaltmiete ${eur(c.rent * 12)}</small></section>
+      ${slider('price', 'Kaufpreis', '€', `${eur(n.pricePerM2)}/m²`)}
+      ${slider('rent', 'Kaltmiete pro Monat', '€', `${eur(n.rentPerM2)}/m²`)}
+      ${slider('area', 'Wohnfläche', 'm²', '')}
+      ${own.length ? `<section class="set"><h3>Zum Vergleich: deine Immobilien</h3>${own.map(x => `<div class="ms-row"><span>${esc(x.o.name)}<small>Wert ${eur(x.value)} · Kaltmiete ${eur(x.cold)}</small></span><b>${pct1(x.y)}</b></div>`).join('')}<p class="hint">Bruttomietrendite auf den heutigen Wert aus Finanzen → Vermögen.</p></section>` : ''}
+      <p class="hint">Faustregel: Bruttomietrendite = Jahreskaltmiete ÷ Kaufpreis. Kaufnebenkosten, Hausgeld, Finanzierung und Steuer fehlen hier noch – dafür kommt der genaue Rechner.</p>
+    </div>`;
+  }
+  // Live beim Ziehen nur die Zahlen aktualisieren (kein Neuzeichnen), gespeichert wird beim Loslassen bzw. nach der Eingabe
+  let calcLive = null;
+  function calcUpdate(k, v) {
+    const c = calcLive = { ...(calcLive || calcData()), [k]: v };
+    const n = calcNums(c), main = $('#main');
+    const [, cls, text] = RATING.find(([min]) => n.yieldPct >= min);
+    const head = main.querySelector('.vm-calc-head');
+    if (!head) return;
+    head.className = 'vm-calc-head ' + cls;
+    main.querySelector('[data-calc-out="yield"]').textContent = pct1(n.yieldPct);
+    main.querySelector('[data-calc-out="bar"]').style.width = Math.min(100, n.yieldPct / 8 * 100) + '%';
+    main.querySelector('[data-calc-out="text"]').textContent = text;
+    main.querySelector('[data-calc-out="factor"]').textContent = `Kaufpreisfaktor ${n.factor ? n.factor.toLocaleString('de-DE', { maximumFractionDigits: 1 }) : '–'} · Jahreskaltmiete ${eur(c.rent * 12)}`;
+    main.querySelector('[data-calc-per="price"]').textContent = `${eur(n.pricePerM2)}/m²`;
+    main.querySelector('[data-calc-per="rent"]').textContent = `${eur(n.rentPerM2)}/m²`;
+    for (const key of ['price', 'rent', 'area']) {
+      const box = main.querySelector(`[data-calc-num="${key}"]`), r = main.querySelector(`[data-calc="${key}"]`);
+      if (box && box !== document.activeElement) box.value = key === 'area' ? num(c[key]) : de(c[key]);
+      if (r && r !== document.activeElement) r.value = c[key];
+    }
+  }
+  function calcSave() { if (!calcLive) return; const c = calcLive; calcLive = null; save({ ...(S.fmeta.find(m => m.id === 'vm-calc') || {}), id: 'vm-calc', type: 'rcalc', price: c.price, rent: c.rent, area: c.area }); }
+  document.addEventListener('input', ev => {
+    const r = ev.target.closest('[data-calc]');
+    if (r) calcUpdate(r.dataset.calc, +r.value);
+  });
+  document.addEventListener('change', ev => {
+    const r = ev.target.closest('[data-calc]');
+    if (r) { calcUpdate(r.dataset.calc, +r.value); calcSave(); return; }
+    const b = ev.target.closest('[data-calc-num]');
+    if (b) {
+      const k = b.dataset.calcNum, v = k === 'area' ? parseNum(b.value) : parseEuro(b.value);
+      if (v == null || v < 0) { toast('Bitte eine Zahl eintragen.'); return; }
+      calcUpdate(k, v); b.blur(); calcSave();
+    }
+  });
+
   // ---------- Rahmen ----------
   const SUB_HINT = {
     zahlungen: 'Mieteingänge aus deinen Bankbuchungen, Monat für Monat',
@@ -624,7 +706,11 @@
     }));
     const top = main.scrollTop;
     const o = curObj();
-    main.innerHTML = part === 'uebersicht'
+    // Rechner: während eine Eingabe aktiv ist (Regler ziehen, Zahl tippen) nicht neu zeichnen
+    if (part === 'rechner' && main.querySelector('.vm-calc') && main.contains(document.activeElement) && document.activeElement.closest('.vm-calc')) return;
+    main.innerHTML = part === 'rechner'
+      ? `<div class="page vm-page vm-calc-page"><header class="page-head"><div><h1>Rechner</h1><p>Bierdeckelrechnung: lohnt sich ein Angebot auf den ersten Blick?</p></div></header>${calcView()}</div>`
+      : part === 'uebersicht'
       ? `<div class="page vm-page"><header class="page-head"><div><h1>Vermietung</h1><p>Was gerade gilt: Kaltmiete, Nebenkosten, Warmmiete je Mieter</p></div></header>${overview()}</div>`
       : `<div class="page vm-page"><header class="page-head"><div><h1>${esc(o.name)}</h1><p>${esc(o.addr ? o.addr + ' · ' : '')}${SUB_HINT[ui.sub]}</p></div></header>
         ${resultHtml(o)}${subTabs()}${ui.sub === 'zahlungen' ? payments() : ui.sub === 'kosten' ? costView() : settleView()}</div>`;
