@@ -13,7 +13,8 @@
   const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
   const MONTHS_LONG = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
   const eur = c => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
-  const eur0 = c => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+  // Patrick will überall den genauen Betrag mit Cent sehen, auch in Übersicht, Vermögen und Vorschau
+  const eur0 = eur;
   const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 
   // ---------- Kategorien (Zeilen der Jahresübersicht) ----------
