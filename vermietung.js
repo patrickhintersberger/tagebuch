@@ -426,6 +426,9 @@
     const y = ui.costYear;
     const years = [...new Set([THIS_YEAR + 1, THIS_YEAR, THIS_YEAR - 1, THIS_YEAR - 2, ...costs(o.id).map(c => c.year)])].sort((a, b) => b - a);
     const list = costs(o.id, y);
+    // Vorauszahlungen und Kostenanteil der Mieter in diesem Jahr (wie in der Abrechnung, mit Ein-/Auszug und Schlüssel)
+    const setl = tens(o.id).filter(t => daysIn(t, y) > 0).map(t => settle(t, y));
+    const pre = setl.reduce((s2, r) => s2 + r.pre, 0), diff = pre - setl.reduce((s2, r) => s2 + r.total, 0);
     const totUl = list.reduce((s2, c) => s2 + ulAmt(c), 0), totNul = list.reduce((s2, c) => s2 + (c.amount || 0) - ulAmt(c), 0);
     const prev = costs(o.id, y - 1);
     const ed = ui.costEdit ? list.find(c => c.id === ui.costEdit) : null;
@@ -437,9 +440,10 @@
       <td class="vm-act"><button class="icon-btn" data-vm="cost-edit" data-id="${esc(c.id)}" aria-label="Ändern">${ms('edit')}</button><button class="icon-btn" data-vm="cost-del" data-id="${esc(c.id)}" aria-label="Löschen">${ms('delete')}</button></td></tr>`;
     return `${yearChips(years, y, 'cost-year')}
       <section class="fin-kpis vm-kpis">
-        <div><span>Umlagefähige Kosten ${y}</span><b>${eur(totUl)}</b><small>gehen in die Abrechnung</small></div>
-        <div><span>Pro Monat</span><b>${eur(Math.round(totUl / 12))}</b><small>auf 12 Monate verteilt</small></div>
-        <div><span>Nicht umlagefähig</span><b>${eur(totNul)}</b><small>trägst du selbst</small></div>
+        <div><span>Umlagefähig pro Monat</span><b>${eur(Math.round(totUl / 12))}</b><small>${eur(totUl)} im Jahr ${y}</small></div>
+        <div><span>Vorauszahlung pro Monat</span><b>${eur(Math.round(pre / 12))}</b><small>${eur(pre)} im Jahr ${y}</small></div>
+        <div><span>${diff >= 0 ? 'Plus' : 'Minus'} pro Monat</span><b class="${diff >= 0 ? 'ok' : 'bad'}">${diff >= 0 ? '+' : ''}${eur(Math.round(diff / 12))}</b><small>${diff >= 0 ? 'Guthaben für den Mieter' : 'Nachzahlung vom Mieter'}: ${eur(Math.abs(diff))} im Jahr</small></div>
+        <div><span>Nicht umlagefähig pro Monat</span><b>${eur(Math.round(totNul / 12))}</b><small>${eur(totNul)} im Jahr · trägst du selbst</small></div>
       </section>
       ${current(o).map(t => `<section class="set vm-fc-box"><h3>Reicht die Vorauszahlung von ${esc(t.name)}?</h3>${forecastHtml(t)}<p class="hint">Gerechnet mit dem neuesten Wert jeder Kostenart (auch aus Vorjahren, falls für ${THIS_YEAR} noch nichts da ist), dem Umlageschlüssel und geteilt durch 12.</p></section>`).join('')}
       <section class="set"><h3>Kosten ${y} – ${esc(o.name)}</h3>
