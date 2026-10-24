@@ -350,7 +350,19 @@
     }
     // Stichtag in der Zukunft (z. B. „letzter Stand“): Kredit nur bis heute weiterrechnen
     for (const l of loanEntries()) { const r = loanAt(l, iso > todayISO() ? todayISO() : iso); if (r) latest[l.name] = { name: l.name, date: r.date, amount: -r.bal, loan: l }; }
+    const dep = depositsAt(iso);
+    if (dep) latest[DEPOSIT_ROW] = { name: DEPOSIT_ROW, date: iso, amount: -dep, deposit: true };
     return latest;
+  }
+  // Mietkautionen liegen auf dem eigenen (Spar-)Konto, gehören aber den Mietern: Kaution aus der Vermietungs-App
+  // (fmeta rten.deposit) zählt ab Eingang (depositDate, sonst Mietbeginn) bis zur Rückzahlung (depositBack.date) als Schuld.
+  const DEPOSIT_ROW = 'Mietkautionen (Geld der Mieter)';
+  function depositsAt(iso) {
+    return S.fmeta.filter(m => m.type === 'rten' && m.deposit > 0).reduce((sum, t) => {
+      const from = t.depositDate || t.start || '0000';
+      const back = t.depositBack && t.depositBack.date;
+      return from <= iso && !(back && back <= iso) ? sum + t.deposit : sum;
+    }, 0);
   }
   // Kredite mit Tilgungsplan (ohne Bankabruf, z. B. Wohnungskredit HVB): fmeta {type: 'loan', name, start (Datum der
   // Restschuld), principal (Cent, Restschuld positiv), rate (% p. a.), payment (Cent je Monat), day (Abbuchungstag)}.
@@ -390,7 +402,8 @@
       else { liquid += a.bal; if (TAX_ACC.test(name)) tax += a.bal; }
     }
     for (const a of Object.values(assets)) { if (a.amount >= 0) goods += a.amount; else debts += a.amount; }
-    return { acc, assets, liquid, tax, goods, debts: debts + loans, total: liquid + goods + debts + loans };
+    const deposits = assets[DEPOSIT_ROW] ? -assets[DEPOSIT_ROW].amount : 0;
+    return { acc, assets, liquid, tax, deposits, goods, debts: debts + loans, total: liquid + goods + debts + loans };
   }
   // Beträge wie „650.000“, „-96.000,50“ oder „38000“
   const parseEuro = v => {
@@ -443,9 +456,9 @@
     return `<h2 class="ct-h">Vermögen · Stand ${new Date(stichShown).toLocaleDateString('de-DE')}</h2>
       <section class="fin-kpis">
         <div><span>Konten</span><b>${eur0(w.liquid)}</b><small>davon Steuerkonto ${eur0(w.tax)}</small></div>
-        <div><span>Frei verfügbar</span><b>${eur0(w.liquid - w.tax)}</b><small>Konten ohne Steuerkonto</small></div>
+        <div><span>Frei verfügbar</span><b>${eur0(w.liquid - w.tax - w.deposits)}</b><small>Konten ohne Steuerkonto${w.deposits ? ' und Mietkautionen' : ''}</small></div>
         <div><span>Sachwerte</span><b>${eur0(w.goods)}</b><small>Immobilien, Autos, Depot</small></div>
-        <div><span>Schulden</span><b class="bad">${eur0(w.debts)}</b><small>Kredite und Finanzierungen</small></div>
+        <div><span>Schulden</span><b class="bad">${eur0(w.debts)}</b><small>Kredite und Finanzierungen${w.deposits ? `, Mietkautionen ${eur0(w.deposits)}` : ''}</small></div>
         <div><span>Netto-Vermögen</span><b class="${w.total >= 0 ? 'ok' : 'bad'}">${eur0(w.total)}</b><small>${prev.total ? `seit Jahresbeginn ${w.total - prev.total >= 0 ? '+' : ''}${eur0(w.total - prev.total)}` : ''}</small></div>
       </section>
       <div class="ct-table fin-table"><table><thead><tr><th></th>${MONTHS.map((m, i) => `<th class="${ui.month === i ? 'sel' : ''}">${m}</th>`).join('')}</tr></thead><tbody>${table}</tbody></table></div>
@@ -781,6 +794,7 @@
     };
     const assetRow = name => {
       const a = latest[name];
+      if (a.deposit) return `<div class="fin-asset"><div class="fin-name"><b>${esc(name)}</b><small>${eur0(a.amount)} · kommt aus der Vermietungs-App (Mieter → Kaution), dort ändern</small></div><span class="fin-acts">${moves('w', 'a:' + name)}</span></div>`;
       return `<div class="fin-asset" data-name="${esc(name)}">
         <div class="fin-name"><input type="text" data-k="name" value="${esc(name)}" aria-label="Name"><small>${eur0(a.amount)} seit ${new Date(a.date).toLocaleDateString('de-DE')}</small></div>
         <input type="text" inputmode="decimal" data-k="amount" placeholder="Neuer Wert" aria-label="Neuer Wert für ${esc(name)}">
@@ -1082,7 +1096,7 @@
     const pct = r => String(r).replace('.', ',');
     const without = [
       ...Object.entries(w.acc).filter(([n, a]) => LOAN_ACC.test(n) && a.bal < 0).map(([n, a]) => ({ name: acctLabel(n, acctMeta()), bal: -a.bal, date: a.date, acc: true })),
-      ...Object.entries(w.assets).filter(([n, a]) => a.amount < 0 && !planned.has(n)).map(([n, a]) => ({ name: n, bal: -a.amount, date: a.date })),
+      ...Object.entries(w.assets).filter(([n, a]) => a.amount < 0 && !a.deposit && !planned.has(n)).map(([n, a]) => ({ name: n, bal: -a.amount, date: a.date })),
     ].filter(x => !planned.has(x.name));
     const now = loans.map(l => ({ l, r: loanAt(l, todayISO()) || { bal: l.principal, date: l.start }, next: loanSchedule(l, 12) }));
     const total = now.reduce((s, x) => s + x.r.bal, 0) + without.reduce((s, x) => s + x.bal, 0);
@@ -1133,7 +1147,7 @@
     const row = (label, v, sub = '', cls = '') => `<div class="ms-row ${cls}"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><b class="${v < 0 ? 'neg' : ''}">${eur(v)}</b></div>`;
     const fmtD = d => new Date(d).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' });
     // Haus, Wohnung, Autos, Depot, Kredite ohne Bankabruf: Wert direkt hier ändern (neuer Eintrag mit heutigem Datum)
-    const assetRow = ([n, a]) => `<div class="ms-row"><span>${esc(n)}<small>${a.loan ? `Tilgungsplan · Rate ${eur(a.loan.payment)} · ${String(a.loan.rate).replace('.', ',')} % · ` : ''}${fmtD(a.date)}</small></span>
+    const assetRow = ([n, a]) => a.deposit ? row(esc(n), a.amount, 'aus der Vermietung') : `<div class="ms-row"><span>${esc(n)}<small>${a.loan ? `Tilgungsplan · Rate ${eur(a.loan.payment)} · ${String(a.loan.rate).replace('.', ',')} % · ` : ''}${fmtD(a.date)}</small></span>
       <input type="text" inputmode="decimal" class="ms-bal${a.amount < 0 ? ' neg' : ''}" data-fin="ms-asset" data-name="${esc(n)}" value="${(a.amount / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}" title="Wert ändern (Schulden mit Minus)" aria-label="Wert ${esc(n)}"></div>`;
     const accRow = ([n, a]) => `<div class="ms-row"><span>${esc(acctLabel(n, meta))}<small>${a.manual ? 'von Hand ' : ''}${fmtD(a.date)}</small></span>
       <input type="text" inputmode="decimal" class="ms-bal${a.bal < 0 ? ' neg' : ''}" data-fin="ms-bal" data-acc="${esc(n)}" value="${(a.bal / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}" title="Kontostand von Hand ändern" aria-label="Kontostand ${esc(acctLabel(n, meta))}"></div>`;
@@ -1193,7 +1207,7 @@
     const openIn = sumG(['in'], openOf);
     const planOut = sumG(['out', 'biz', 'save'], it => it.amount);
     const doneOut = planOut - openOut;
-    const free = w.liquid - w.tax;
+    const free = w.liquid - w.tax - w.deposits;
     const left = free + openIn - openOut;
     const fmtD = d => new Date(d).toLocaleDateString('de-DE');
     // Woraus sich ein Verbrauch zusammensetzt: Buchungen der Kategorie (mit Kategorie zum Ändern) und zugeordnete Buchungen
