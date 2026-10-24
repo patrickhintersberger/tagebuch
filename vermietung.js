@@ -3,7 +3,7 @@
 // den Bankbuchungen, umlagefähige Kosten je Jahr (auch aus Bankbuchungen) mit Umlageschlüssel, Prognose der Vorauszahlung
 // und die Nebenkostenabrechnung als Druckansicht (PDF über „Drucken“).
 // Daten in fmeta (alle Beträge in Cent, synchronisiert wie die übrigen Finanz-Einstellungen):
-//   {type: 'robj', name, addr, area (m² gesamt), units, persons}                       Immobilie
+//   {type: 'robj', name, addr, area (m² gesamt), units, persons, loans: [IDs der Kredite aus der Finanzen-App]}                       Immobilie
 //   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
 //   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, pct (davon umlagefähig, %), tx: [...], note, est}
 //   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days}               Absender der Abrechnung
@@ -146,6 +146,44 @@
     return `<p class="vm-fc high">${ms('trending_down')} ${head} – zu hoch, im Jahr etwa ${eur(f.diff * 12)} Guthaben. Du kannst auf <b>${eur(f.suggest)}</b> senken.</p>`;
   }
 
+  // ---------- Monatsergebnis je Immobilie ----------
+  // Was am Monatsende übrig bleibt: Warmmiete (Soll) − alle Kosten der Immobilie (neuester Jahreswert je Kostenart, auch
+  // nicht umlagefähige, ÷ 12) − Kreditrate(n). Die Kredite kommen aus der Finanzen-App (Bereich Kredite, fmeta 'loan'),
+  // an der Immobilie verknüpft über robj.loans [IDs]. Zinsen = Restschuld heute × Sollzins ÷ 12, der Rest der Rate ist Tilgung.
+  const loansAll = () => S.fmeta.filter(m => m.type === 'loan' && m.name && m.start);
+  function loanNow(l) {
+    const r = (F._test.loanAt && F._test.loanAt(l, todayISO())) || { bal: l.principal || 0 };
+    const zins = Math.min(l.payment || 0, Math.round((r.bal || 0) * (l.rate || 0) / 1200));
+    return { l, bal: r.bal || 0, zins, tilg: r.bal > 0 ? (l.payment || 0) - zins : 0, rate: r.bal > 0 ? l.payment || 0 : 0 };
+  }
+  function monthResult(o) {
+    const iso = todayISO();
+    const rent = current(o).reduce((s2, t) => s2 + warm(stepAt(t, iso) || steps(t)[0]), 0);
+    const by = {};
+    for (const c of costs(o.id)) {
+      const e = by[fold(c.name)] = by[fold(c.name)] || {};
+      e[c.year] = (e[c.year] || 0) + (c.amount || 0);
+    }
+    const costYear = Object.values(by).reduce((s2, e) => s2 + e[Math.max(...Object.keys(e).map(Number))], 0);
+    const cost = Math.round(costYear / 12);
+    const loans = (o.loans || []).map(id => loansAll().find(l => l.id === id)).filter(Boolean).map(loanNow);
+    const zins = loans.reduce((s2, x) => s2 + x.zins, 0), tilg = loans.reduce((s2, x) => s2 + x.tilg, 0);
+    const result = rent - cost - zins - tilg;
+    return { rent, cost, loans, zins, tilg, result, profit: result + tilg };
+  }
+  function resultHtml(o) {
+    const r = monthResult(o);
+    const line = (label, v, cls = '') => `<div class="ms-row ${cls}"><span>${label}</span><b class="${v < 0 ? 'neg' : ''}">${eur(v)}</b></div>`;
+    return `<details class="vm-result"${ui.resOpen.has(o.id) ? ' open' : ''} data-id="${esc(o.id)}"><summary><span>Am Monatsende</span><b class="${r.result < 0 ? 'neg' : 'pos'}">${r.result >= 0 ? '+' : ''}${eur(r.result)}</b><small>ohne Tilgung ${r.profit >= 0 ? '+' : ''}${eur(r.profit)}</small></summary>
+      ${line('Warmmiete', r.rent)}
+      ${line('Kosten der Immobilie (alle, ÷ 12)', -r.cost)}
+      ${r.loans.map(x => line(`${esc(x.l.name)}: Zinsen`, -x.zins) + line(`${esc(x.l.name)}: Tilgung`, -x.tilg)).join('') || `<p class="hint">Kein Kredit verknüpft – unter „Ändern“ den Kredit aus der Finanzen-App auswählen.</p>`}
+      ${line('Bleibt am Monatsende', r.result, 'tot')}
+      ${r.tilg ? `<p class="hint">Die Tilgung (${eur(r.tilg)}) ist kein Verlust, sondern baut Vermögen auf. Ohne Tilgung bleiben ${eur(r.profit)} im Monat.</p>` : ''}
+      <p class="hint">Kosten: neuester Jahreswert je Kostenart unter „Kosten“, auch die nicht umlagefähigen. Zinsen nach Restschuld heute.</p>
+    </details>`;
+  }
+
   // ---------- Bankbuchungen ----------
   let bankCache = null, bankKey = '';
   function bank() {
@@ -229,7 +267,7 @@
   const fromHash = () => { const h = location.hash.slice(1); return h.startsWith('objekt-') ? { part: 'objekt', obj: h.slice(7) } : h === 'uebersicht' ? { part: 'uebersicht' } : null; };
   const start = fromHash() || (lsGet('vm-part') === 'objekt' ? { part: 'objekt', obj: lsGet('vm-obj') || '' } : { part: 'uebersicht' });
   let part = start.part;
-  const ui = { obj: start.obj || lsGet('vm-obj') || '', sub: SUBS.includes(lsGet('vm-sub')) ? lsGet('vm-sub') : 'zahlungen', fold: new Set((lsGet('vm-fold') || '').split(',').filter(Boolean)), payYear: THIS_YEAR, costYear: THIS_YEAR - 1, setYear: THIS_YEAR - 1, form: null, costQ: '', print: null, printAdj: null, costEdit: null, showHidden: false };
+  const ui = { obj: start.obj || lsGet('vm-obj') || '', sub: SUBS.includes(lsGet('vm-sub')) ? lsGet('vm-sub') : 'zahlungen', fold: new Set((lsGet('vm-fold') || '').split(',').filter(Boolean)), payYear: THIS_YEAR, costYear: THIS_YEAR - 1, setYear: THIS_YEAR - 1, form: null, costQ: '', print: null, printAdj: null, costEdit: null, showHidden: false, resOpen: new Set() };
   const curObj = () => { const all = objs(); return all.find(o => o.id === ui.obj) || all[0] || null; };
 
   function toast(msg) {
@@ -252,6 +290,8 @@
         <label>Wohnfläche gesamt (m²)<input name="area" inputmode="decimal" placeholder="nur bei mehreren Mietern nötig" value="${v.area ? esc(String(v.area).replace('.', ',')) : ''}"></label>
         <label>Einheiten<input name="units" inputmode="numeric" placeholder="1" value="${esc(v.units || '')}"></label>
         <label>Personen gesamt<input name="persons" inputmode="numeric" placeholder="nur bei mehreren Mietern nötig" value="${esc(v.persons || '')}"></label>
+        <div class="wide vm-loans"><span>Kredit(e) dieser Immobilie (aus der Finanzen-App, Bereich Kredite)</span>
+          ${loansAll().map(l => `<label class="vm-check"><input type="checkbox" name="loan" value="${esc(l.id)}"${(v.loans || []).includes(l.id) ? ' checked' : ''}> ${esc(l.name)} <small>Rate ${eur(l.payment)}</small></label>`).join('') || '<small>Noch keine Kredite mit Tilgungsplan in der Finanzen-App.</small>'}</div>
       </div>
       <p class="hint">Bei einem Mieter für das ganze Objekt reicht der Name – alle Kosten gehen dann zu 100 % an ihn.</p>
       <div class="row-btns left"><button class="btn small">Speichern</button><button type="button" class="btn ghost small" data-vm="form-close">Abbrechen</button>${o ? `<button type="button" class="btn ghost small danger" data-vm="obj-del" data-id="${esc(o.id)}">Immobilie löschen</button>` : ''}</div></form>`;
@@ -296,11 +336,13 @@
     const now = all.flatMap(o => current(o).map(t => ({ o, t, s: stepAt(t, iso) || steps(t)[0] })));
     const sum = k => now.reduce((s, x) => s + (x.s ? (k === 'warm' ? warm(x.s) : x.s[k] || 0) : 0), 0);
     const saldo = now.reduce((s, x) => s + payGrid(x.t, y).saldo, 0);
+    const res = all.reduce((s, o) => s + monthResult(o).result, 0);
     const f = ui.form || {};
     const kpis = all.length ? `<section class="fin-kpis vm-kpis">
         <div><span>Warmmiete im Monat</span><b>${eur(sum('warm'))}</b><small>alle Mieter zusammen</small></div>
         <div><span>Davon Kaltmiete</span><b class="ok">${eur(sum('cold'))}</b><small>deine Mieteinnahme</small></div>
         <div><span>Davon Nebenkosten</span><b>${eur(sum('nk'))}</b><small>Vorauszahlungen</small></div>
+        <div><span>Am Monatsende</span><b class="${res < 0 ? 'bad' : 'ok'}">${res >= 0 ? '+' : ''}${eur(res)}</b><small>nach Kosten und Kreditraten</small></div>
         <div><span>Mietkonto ${y}</span><b class="${saldo < 0 ? 'bad' : 'ok'}">${eur(saldo)}</b><small>${saldo < 0 ? 'Rückstand bis heute' : 'alles bezahlt bis heute'}</small></div>
       </section>` : '';
     const objHtml = o => {
@@ -332,6 +374,7 @@
       return `<section class="set vm-obj${folded ? ' folded' : ''}">
         <header class="vm-obj-head"><button class="vm-fold" data-vm="fold" data-id="${esc(o.id)}" aria-expanded="${!folded}">${ms('expand_more')}<span><h3>${ms('home')} ${esc(o.name)}</h3><small>${esc([o.addr, cur.map(t => t.name).join(', '), folded && sumWarm ? `Warmmiete ${eur(sumWarm)}` : ''].filter(Boolean).join(' · '))}</small></span></button>
           <div class="row-btns"><button class="chip" data-vm="go-obj" data-id="${esc(o.id)}">${ms('chevron_right')} Öffnen</button><button class="chip" data-vm="obj-edit" data-id="${esc(o.id)}">${ms('edit')} Ändern</button></div></header>
+        ${resultHtml(o)}
         ${folded ? '' : `${cur.map(tenHtml).join('') || '<p class="hint">Gerade kein Mieter eingetragen.</p>'}
         ${old.length ? `<details class="vm-hist"><summary>Frühere Mieter (${old.length})</summary>${old.map(tenHtml).join('')}</details>` : ''}
         ${f.kind === 'ten' && !f.id && f.obj === o.id ? tenForm(null, o.id) : `<div class="row-btns left"><button class="chip" data-vm="ten-new" data-id="${esc(o.id)}">${ms('person_add')} Mieter anlegen</button></div>`}`}
@@ -526,8 +569,9 @@
     let focus = null;
     if (!skipKeep) main.querySelectorAll('[data-vm-form]').forEach(f => [...f.elements].forEach(el => {
       if (!el.name) return;
-      keep[fkey(f) + ':' + el.name] = el.type === 'checkbox' ? el.checked : el.value;
-      if (el === document.activeElement) focus = fkey(f) + ':' + el.name;
+      const k = fkey(f) + ':' + el.name + (el.type === 'checkbox' ? ':' + el.value : '');
+      keep[k] = el.type === 'checkbox' ? el.checked : el.value;
+      if (el === document.activeElement) focus = k;
     }));
     const top = main.scrollTop;
     const o = curObj();
@@ -536,7 +580,7 @@
       : `<div class="page vm-page"><header class="page-head"><div><h1>${esc(o.name)}</h1><p>${esc(o.addr ? o.addr + ' · ' : '')}${SUB_HINT[ui.sub]}</p></div></header>
         ${subTabs()}${ui.sub === 'zahlungen' ? payments() : ui.sub === 'kosten' ? costView() : settleView()}</div>`;
     main.querySelectorAll('[data-vm-form]').forEach(f => [...f.elements].forEach(el => {
-      const k = fkey(f) + ':' + el.name;
+      const k = fkey(f) + ':' + el.name + (el.type === 'checkbox' ? ':' + el.value : '');
       if (!el.name || !(k in keep)) return;
       if (el.type === 'checkbox') el.checked = keep[k]; else el.value = keep[k];
       if (k === focus) el.focus();
@@ -635,6 +679,10 @@
       toast(`Neue Vorauszahlung ab ${fmt(b.dataset.from)} eingetragen.`);
     }
   });
+  document.addEventListener('toggle', ev => {
+    const d = ev.target;
+    if (d.classList && d.classList.contains('vm-result')) { if (d.open) ui.resOpen.add(d.dataset.id); else ui.resOpen.delete(d.dataset.id); }
+  }, true);
   document.addEventListener('change', ev => {
     const c = ev.target.closest('[data-vm="print-adj"]');
     if (c) { ui.printAdj = c.checked; render(); }
@@ -654,7 +702,7 @@
     const kind = f.dataset.vmForm, id = f.dataset.id;
     if (kind === 'obj') {
       const old = id ? obj(id) : null;
-      const o = save({ ...(old || { type: 'robj' }), name: v('name'), addr: v('addr'), area: parseNum(v('area')), units: parseNum(v('units')), persons: parseNum(v('persons')) });
+      const o = save({ ...(old || { type: 'robj' }), name: v('name'), addr: v('addr'), area: parseNum(v('area')), units: parseNum(v('units')), persons: parseNum(v('persons')), loans: [...f.querySelectorAll('[name="loan"]:checked')].map(x => x.value) });
       ui.obj = o.id; lsSet('vm-obj', o.id); ui.form = null; toast('Immobilie gespeichert.');
     } else if (kind === 'ten') {
       const old = id ? ten(id) : null;
