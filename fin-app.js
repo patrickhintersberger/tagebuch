@@ -12,7 +12,8 @@
   const eur = c => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
   const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
-  const PARTS = ['monat', 'uebersicht', 'planung', 'vorschau', 'gruppen'];
+  const PARTS = ['monat', 'uebersicht', 'jahr', 'vermoegen', 'planung', 'vorschau', 'gruppen'];
+  const MORE = ['jahr', 'planung', 'vorschau']; // am Handy hinter „Mehr“
   let part = PARTS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (PARTS.includes(lsGet('fin-part')) ? lsGet('fin-part') : 'monat');
 
   function toast(msg) {
@@ -21,7 +22,8 @@
   }
 
   function render() {
-    document.querySelectorAll('#nav [data-part]').forEach(b => b.setAttribute('aria-current', b.dataset.part === part ? 'page' : 'false'));
+    document.querySelectorAll('#nav [data-part], #fin-more [data-part]').forEach(b => b.setAttribute('aria-current', b.dataset.part === part ? 'page' : 'false'));
+    const more = $('#nav .nav-more'); if (more) more.setAttribute('aria-current', MORE.includes(part) ? 'page' : 'false');
     const btn = $('#sync-btn'); btn.dataset.status = S.status; btn.title = S.statusText || '';
     const nb = $('#notify-btn');
     if (nb) nb.hidden = push.on || !F.bankCfg() || !(F.bankCfg() || {}).key;
@@ -35,6 +37,7 @@
     part = p; lsSet('fin-part', p);
     if (location.hash !== '#' + p) history.replaceState(null, '', '#' + p);
     $('#main').scrollTop = 0;
+    $('#fin-more').hidden = true;
     render();
   }
 
@@ -143,12 +146,16 @@
   }
 
   document.addEventListener('click', ev => {
-    const nav = ev.target.closest('#nav [data-part]');
+    const nav = ev.target.closest('#nav [data-part], #fin-more [data-part]');
     if (nav) { go(nav.dataset.part); return; }
     const b = ev.target.closest('[data-act]');
+    // Menü „Mehr“ schließt bei jedem Tippen daneben
+    if (!(b && b.dataset.act === 'more') && !ev.target.closest('#fin-more')) $('#fin-more').hidden = true;
     if (!b) return;
     const a = b.dataset.act;
+    if (a === 'more') { const m = $('#fin-more'); m.hidden = !m.hidden; b.setAttribute('aria-expanded', String(!m.hidden)); return; }
     if (a === 'sync') {
+      $('#fin-more').hidden = true;
       b.dataset.status = 'syncing';
       Promise.all([S.sync(), F.pull()]).then(() => { render(); toast(S.statusText || 'Abgeglichen'); });
     } else if (a === 'pops-close') { lsSet('fin-seen', String(Date.now())); pops(); }

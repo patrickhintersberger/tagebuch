@@ -180,7 +180,7 @@
     const gs = ui.groups || [];
     const my = n => n > 0 ? `<b class="pos">du bekommst ${eur(n)}</b>` : n < 0 ? `<b class="neg">du schuldest ${eur(-n)}</b>` : '<b>ausgeglichen</b>';
     return `<div class="page fin grp-owner">
-      <header class="page-head row"><div><h1>Finanzen · Gruppen</h1><p>Ausgaben mit Freunden teilen – wie Splitwise</p></div>${ui.creating ? '' : `<button class="btn" data-og="new">${ms('add')} Neue Gruppe</button>`}</header>
+      <header class="page-head row"><div><h1>Gruppen</h1><p>Ausgaben mit Freunden teilen – wie Splitwise</p></div>${ui.creating ? '' : `<button class="btn" data-og="new">${ms('add')} Neue Gruppe</button>`}</header>
       ${ui.msg ? `<p class="fin-msg">${esc(ui.msg)}</p>` : ''}
       ${ui.err ? `<p class="grp-err">${esc(ui.err)}</p>` : ''}
       ${ui.creating ? `<form class="set grp-form grp-create"><h3>Neue Gruppe</h3>
@@ -194,6 +194,7 @@
           <span class="grp-amt">${my(G.balances(g)[meId(g)] || 0)}</span></button>`).join('')}</div>`
         : ui.groups && !ui.creating ? '<section class="set"><h3>Noch keine Gruppe</h3><p class="hint">Lege eine Gruppe an (z. B. „Urlaub“ mit Sascha), lade die anderen per WhatsApp-Link ein und tragt beide eure Ausgaben ein. Die App rechnet aus, wer wem wie viel zahlt.</p></section>' : ''}
       ${!ui.groups && !ui.err ? '<p class="hint">Lädt …</p>' : ''}
+      ${window.TB_FINANZEN.debtsHtml()}
     </div>`;
   }
   async function loadList(main) {

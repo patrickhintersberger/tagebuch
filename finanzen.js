@@ -1273,7 +1273,7 @@
     const title = part === 'monat' ? 'Aktueller Monat' : part === 'planung' ? 'Monatsplanung' : 'Vorschau';
     const sub = part === 'monat' ? 'Standard-Posten abhaken und abgleichen' : part === 'planung' ? 'Kunden, Ausgaben und Steuern der nächsten Monate' : 'Kontostand der nächsten Monate, Standard-Ausgaben und was du verdienen musst';
     main.innerHTML = `<div class="page fin">
-      <header class="page-head"><div><h1>Finanzen · ${title}</h1><p>${sub}</p></div></header>
+      <header class="page-head"><div><h1>${title}</h1><p>${sub}</p></div></header>
       ${ui.msg ? `<p class="fin-msg">${esc(ui.msg)}${ui.undo ? ` <button class="chip" data-fin="undup" data-id="${esc(ui.undo)}">Rückgängig</button>` : ''}</p>` : ''}
       ${part === 'monat' ? monthView(tx, index, meta) : part === 'planung' ? planView(counted) : forecastView(counted, index, meta)}
     </div>`;
@@ -1294,7 +1294,9 @@
   function view(main, part) {
     ui.part = part || ui.part || 'uebersicht';
     pullBank(false).then(n => { if (n != null) rerender(); });
-    if (ui.part !== 'uebersicht') return partView(main, ui.part);
+    // Übersicht, Jahresübersicht und Vermögen teilen sich die Auswertung, zeigen aber je nur ihren Teil
+    if (!['uebersicht', 'jahr', 'vermoegen'].includes(ui.part)) return partView(main, ui.part);
+    const P = ui.part;
     const all = enriched();
     const tx = all.filter(t => t.kind !== 'summary');
     const sums = all.filter(t => t.kind === 'summary');
@@ -1372,14 +1374,15 @@
     };
 
     main.innerHTML = `<div class="page fin">
-      <header class="page-head row"><div><h1>Finanzen · Übersicht</h1><p>Einnahmen und Ausgaben · ${esc(period)}</p></div>
-        <label class="btn ghost fin-import">${ms('upload')} ${ui.busy ? 'Liest ein …' : 'Datei einlesen'}<input type="file" accept=".csv,.xlsx,.xls,text/csv" multiple hidden data-fin="import"></label></header>
+      <header class="page-head row"><div><h1>${P === 'jahr' ? 'Jahresübersicht' : P === 'vermoegen' ? 'Vermögen' : 'Übersicht'}</h1><p>${P === 'jahr' ? `Einnahmen und Ausgaben je Kategorie und Monat · ${esc(ui.year)}` : P === 'vermoegen' ? 'Konten, Sachwerte und Kredite' : `Einnahmen, Ausgaben und Buchungen · ${esc(period)}`}</p></div>
+        ${P === 'uebersicht' ? `<label class="btn ghost fin-import">${ms('upload')} ${ui.busy ? 'Liest ein …' : 'Datei einlesen'}<input type="file" accept=".csv,.xlsx,.xls,text/csv" multiple hidden data-fin="import"></label>` : ''}</header>
       ${ui.msg ? `<p class="fin-msg">${esc(ui.msg)}${ui.undo ? ` <button class="chip" data-fin="undup" data-id="${esc(ui.undo)}">Rückgängig</button>` : ''}</p>` : ''}
-      ${bankBox()}
+      ${P === 'uebersicht' ? bankBox() : ''}
       ${!all.length ? `<section class="set"><h3>Noch keine Buchungen</h3><p class="hint">Lies den Finanzguru-Export (Excel) oder eine CSV aus dem Online-Banking über „Datei einlesen“ ein. Mehrfaches Einlesen erzeugt keine doppelten Buchungen.</p></section>` : `
       <div class="chips fin-years">${years.map(y => `<button class="chip" aria-pressed="${y === ui.year}" data-fin="year" data-y="${y}">${y}</button>`).join('')}</div>
       <div class="chips fin-months"><button class="chip" aria-pressed="${ui.month === null}" data-fin="month" data-m="">Ganzes Jahr</button>${MONTHS.map((m, i) => `<button class="chip" aria-pressed="${ui.month === i}" data-fin="month" data-m="${i}">${m}</button>`).join('')}</div>
-      <section class="fin-kpis">
+      ${P === 'vermoegen' ? `${wealthView(tx)}${loanBox(worthAt(balanceIndex(tx), todayISO(), acctMeta()))}` : ''}
+      ${P === 'uebersicht' ? `<section class="fin-kpis">
         <div><span>Einnahmen</span><b>${eur0(income)}</b></div>
         <div><span>Ausgaben privat</span><b>${eur0(out)}</b></div>
         <div><span>Ausgaben geschäftlich</span><b>${eur0(biz)}</b></div>
@@ -1387,19 +1390,13 @@
         <div><span>Übrig nach Rücklage</span><b class="${left >= 0 ? 'ok' : 'bad'}">${eur0(left)}</b><small>vor Rücklage ${eur0(beforeReserve)}${rate === null ? '' : ` · Sparquote ${rate} %`}</small></div>
       </section>
       ${saved || prop ? `<p class="hint">${[saved ? `Gespart und angelegt: ${eur0(saved)}` : '', prop ? `Immobilie (Kauf & Umbau über Kredit, nicht in den Ausgaben): ${eur0(prop)}` : ''].filter(Boolean).join(' · ')}.</p>` : ''}
-      ${wealthView(tx)}
-      <h2 class="ct-h">Monate ${esc(ui.year)}</h2>
+      ` : ''}
+      ${P === 'jahr' ? `<h2 class="ct-h">Monate ${esc(ui.year)}</h2>
       ${chart(yearRows)}
       <h2 class="ct-h">Jahresübersicht ${esc(ui.year)}</h2>
       <div class="ct-table fin-table"><table><thead><tr><th></th>${MONTHS.map((m, i) => `<th class="${ui.month === i ? 'sel' : ''}">${m}${src[i] ? `<small title="${src[i] === 'N' ? 'Werte aus der Numbers-Jahresübersicht' : 'Werte aus den Buchungen'}">${src[i] === 'N' ? 'Numbers' : 'Buchungen'}</small>` : ''}</th>`).join('')}<th>Gesamt</th><th>Ø Monat</th></tr></thead><tbody>${table || '<tr><td colspan="15" class="hint">Noch nichts zugeordnet.</td></tr>'}</tbody></table></div>
-      ${(() => {
-        const d = Object.entries(debts()).filter(([, o]) => o.items.length).sort((a, b) => Math.abs(b[1].open) - Math.abs(a[1].open));
-        if (!d.length) return '';
-        return `<details class="set fin-assets fin-debts"${ui.debtsOpen ? ' open' : ''}><summary data-fin="debts-toggle">Geteilte Ausgaben · offen ${eur(d.reduce((s, [, o]) => s + o.open, 0))}</summary>
-          ${d.map(([n, o]) => `<h4>${esc(n)} · ${o.open > 0 ? `schuldet dir ${eur(o.open)}` : o.open < 0 ? `bekommt ${eur(-o.open)} von dir` : 'alles ausgeglichen'}</h4>
-          <div class="list">${o.items.slice(0, 30).map(x => `<div class="listrow"><span>${new Date(x.t.date).toLocaleDateString('de-DE')} · ${esc(x.t.payee || (x.t.text || '').split('\n')[0] || 'Buchung')}${x.repay ? ' · Rückzahlung' : ` · Anteil von ${eur(-x.t.amount)}`}</span><b class="${x.a < 0 ? 'pos' : ''}">${eur(x.a)}</b></div>`).join('')}</div>`).join('')}
-          <p class="hint">Teilen: in der Buchungsliste bei der Ausgabe auf „Teilen“. Zahlt die Person zurück, bei der Gutschrift auf „Rückzahlung“ – sie zählt dann nicht als Einnahme.</p></details>`;
-      })()}
+      <p class="hint">Tippe auf eine Kategorie, um ihre Buchungen im gewählten Zeitraum zu sehen. Monate mit Werten in deiner Numbers-Jahresübersicht zeigen diese Werte, die übrigen Monate rechnen aus den Buchungen.</p>` : ''}
+      ${P === 'uebersicht' || (P === 'jahr' && catF) ? `
       <h2 class="ct-h" id="fin-buchungen">Buchungen</h2>
       <div class="chips"><button class="chip" aria-pressed="${ui.filter === 'open'}" data-fin="filter" data-f="open">Ohne Kategorie (${open.length})</button><button class="chip" aria-pressed="${ui.filter === 'all'}" data-fin="filter" data-f="all">Alle · ${esc(period)}</button>${catF ? `<button class="chip" aria-pressed="true" data-fin="filter" data-f="all" title="Kategorie-Filter aufheben">„${esc(catF)}“ · ${esc(period)} · ${listSrc.length} · ${eur(listSrc.reduce((s, t) => s + t.amount, 0))} ×</button>` : ''}</div>
       ${catF ? '<p class="hint">Stimmt eine Zuordnung nicht, wähle rechts die richtige Kategorie und für künftige Buchungen derselben Firma „Immer so“. „möglicherweise doppelt“: gleicher Betrag innerhalb von 3 Tagen – mit „Doppelt“ ausblenden.</p>' : ''}
@@ -1412,8 +1409,8 @@
           ${(t.split || []).length ? `<div class="fin-split-tags">${t.split.map((x, i) => `<span class="fin-tag">${esc(x.who)} übernimmt ${eur(x.a)} <button class="fin-x" data-fin="split-del" data-i="${i}" aria-label="Anteil ${esc(x.who)} löschen">×</button></span>`).join('')}</div>` : ''}
           ${ui.splitOpen === t.id ? splitForm(t) : ''}
         </div>`).join('')}</div>${listSrc.length > shown.length ? `<p class="hint">Es werden die neuesten 200 von ${listSrc.length} angezeigt.</p>` : ''}` : `<p class="hint">${ui.filter === 'open' ? 'Alle Buchungen haben eine Kategorie.' : 'Keine Buchungen im gewählten Zeitraum.'}</p>`}
-      ${userRules().length ? `<details class="set fin-rules"><summary>Eigene Regeln (${userRules().length})</summary><div class="list">${userRules().map(r => `<div class="listrow"><span>„${esc(r.match)}“ → ${esc(r.cat)}</span><button class="icon-btn" data-fin="rule-del" data-id="${esc(r.id)}" aria-label="Regel löschen">${ms('delete')}</button></div>`).join('')}</div></details>` : ''}
-      <p class="hint">Monate mit Werten in deiner Numbers-Jahresübersicht zeigen diese Werte, die übrigen Monate rechnen aus den Buchungen.</p>`}
+      ${P === 'uebersicht' && userRules().length ? `<details class="set fin-rules"><summary>Eigene Regeln (${userRules().length})</summary><div class="list">${userRules().map(r => `<div class="listrow"><span>„${esc(r.match)}“ → ${esc(r.cat)}</span><button class="icon-btn" data-fin="rule-del" data-id="${esc(r.id)}" aria-label="Regel löschen">${ms('delete')}</button></div>`).join('')}</div></details>` : ''}
+      ` : ''}`}
     </div>`;
   }
 
@@ -1844,6 +1841,15 @@
     }
   });
 
+  // Geteilte Ausgaben je Person (Anteile und Rückzahlungen aus den Bankbuchungen), oben auf der Seite Gruppen
+  function debtsHtml() {
+        const d = Object.entries(debts()).filter(([, o]) => o.items.length).sort((a, b) => Math.abs(b[1].open) - Math.abs(a[1].open));
+        if (!d.length) return '';
+        return `<section class="set fin-debts"><h3>Wer schuldet dir was · offen ${eur(d.reduce((s, [, o]) => s + o.open, 0))}</h3><p class="hint">Aus geteilten Bankbuchungen und Rückzahlungen.</p>
+          ${d.map(([n, o]) => `<h4>${esc(n)} · ${o.open > 0 ? `schuldet dir ${eur(o.open)}` : o.open < 0 ? `bekommt ${eur(-o.open)} von dir` : 'alles ausgeglichen'}</h4>
+          <div class="list">${o.items.slice(0, 30).map(x => `<div class="listrow"><span>${new Date(x.t.date).toLocaleDateString('de-DE')} · ${esc(x.t.payee || (x.t.text || '').split('\n')[0] || 'Buchung')}${x.repay ? ' · Rückzahlung' : ` · Anteil von ${eur(-x.t.amount)}`}</span><b class="${x.a < 0 ? 'pos' : ''}">${eur(x.a)}</b></div>`).join('')}</div>`).join('')}
+          <p class="hint">Teilen: in der Buchungsliste bei der Ausgabe auf „Teilen“. Zahlt die Person zurück, bei der Gutschrift auf „Rückzahlung“ – sie zählt dann nicht als Einnahme.</p></section>`;
+      }
   // Neue Bankbuchungen seit einem Zeitpunkt (für die Pop-ups der Finanzen-App), ohne erkannte Doppelungen
   function newBank(since) {
     const hide = hiddenBank(S.finance);
@@ -1851,5 +1857,5 @@
   }
   // Übersicht auf den Monat einer Buchung stellen, damit man sie unten in der Liste findet
   function showBookings(iso) { ui.year = iso.slice(0, 4); ui.month = +iso.slice(5, 7) - 1; ui.filter = 'all'; ui.msg = ''; }
-  window.TB_FINANZEN = { view, CATS, debts, newBank, showBookings, bankCfg, pull: () => pullBank(false).then(n => { if (n) rerender(); return n; }), _test: { parseCSV, toCents, toISO, categorize, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth, mpCalc, mpSheet, loanAt, loanEnd } };
+  window.TB_FINANZEN = { view, CATS, debts, debtsHtml, newBank, showBookings, bankCfg, pull: () => pullBank(false).then(n => { if (n) rerender(); return n; }), _test: { parseCSV, toCents, toISO, categorize, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth, mpCalc, mpSheet, loanAt, loanEnd } };
 })();
