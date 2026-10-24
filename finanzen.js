@@ -1002,6 +1002,9 @@
     const openSum = list => list.reduce((s, it) => s + openOf(it), 0);
     const row = (label, v, sub = '', cls = '') => `<div class="ms-row ${cls}"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><b class="${v < 0 ? 'neg' : ''}">${eur(v)}</b></div>`;
     const fmtD = d => new Date(d).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' });
+    // Haus, Wohnung, Autos, Depot, Kredite ohne Bankabruf: Wert direkt hier ändern (neuer Eintrag mit heutigem Datum)
+    const assetRow = ([n, a]) => `<div class="ms-row"><span>${esc(n)}<small>${fmtD(a.date)}</small></span>
+      <input type="text" inputmode="decimal" class="ms-bal${a.amount < 0 ? ' neg' : ''}" data-fin="ms-asset" data-name="${esc(n)}" value="${(a.amount / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}" title="Wert ändern (Schulden mit Minus)" aria-label="Wert ${esc(n)}"></div>`;
     const accRow = ([n, a]) => `<div class="ms-row"><span>${esc(acctLabel(n, meta))}<small>${a.manual ? 'von Hand ' : ''}${fmtD(a.date)}</small></span>
       <input type="text" inputmode="decimal" class="ms-bal${a.bal < 0 ? ' neg' : ''}" data-fin="ms-bal" data-acc="${esc(n)}" value="${(a.bal / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}" title="Kontostand von Hand ändern" aria-label="Kontostand ${esc(acctLabel(n, meta))}"></div>`;
     const postRow = it => row(esc(it.name), it.amount, it.done ? '✓ erledigt' : it.spent != null ? `${eur(it.spent)} verbraucht` : 'offen', it.done ? 'done' : 'open');
@@ -1027,7 +1030,7 @@
       ${card('r', 'Ausgaben privat', openSum(outP), outP.map(postRow).join(''), 'noch offen')}
       ${card('y', 'Einnahmen geschäftlich', sumAcc(b) + net - taxRes, b.map(accRow).join('') + (net ? row('Offene Rechnungen netto', net) + row(`Voraussichtliche Steuer (${rate} %)`, -taxRes) : ''), 'Kontostände + offene Rechnungen − Steuer')}
       ${card('r', 'Ausgaben geschäftlich', openSum(bizP), bizP.map(postRow).join(''), 'noch offen')}
-      ${card('g wide', 'Rücklagen & Vermögen', sumAcc(r) + assets.reduce((s, [, a]) => s + a.amount, 0), r.map(accRow).join('') + assets.map(([n, a]) => row(esc(n), a.amount)).join('') + row('Vermögen gesamt', w.total, '', 'tot'))}
+      ${card('g wide', 'Rücklagen & Vermögen', sumAcc(r) + assets.reduce((s, [, a]) => s + a.amount, 0), r.map(accRow).join('') + assets.map(assetRow).join('') + row('Vermögen gesamt', w.total, '', 'tot'))}
       ${(() => {
         const d = Object.entries(debts()).filter(([, o]) => o.open);
         return d.length ? card('v wide', 'Offen bei anderen (geteilte Ausgaben)', d.reduce((s, [, o]) => s + o.open, 0),
@@ -1726,6 +1729,14 @@
       if (bal == null) { rerender(); return; }
       ui.msg = `Kontostand ${acctLabel(acc, acctMeta())} von Hand auf ${eur(bal)} gesetzt.`;
       S.saveFmeta({ id: `mb-${acc}-${todayISO()}`, type: 'mbal', account: acc, date: todayISO(), bal });
+      return;
+    }
+    if (el.dataset.fin === 'ms-asset') {
+      const amount = parseEuro(el.value), name = el.dataset.name;
+      if (amount == null) { rerender(); return; }
+      ui.msg = `${name} auf ${eur(amount)} gesetzt (Stand heute).`;
+      const same = assetEntries().find(m => m.name === name && m.date === todayISO());
+      S.saveFmeta({ ...(same || {}), type: 'asset', name, date: todayISO(), amount });
       return;
     }
     if (el.dataset.fin === 'ms-blk') {
