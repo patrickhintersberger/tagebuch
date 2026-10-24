@@ -309,9 +309,12 @@
   // ---------- Zustand der Ansicht ----------
   // Bereiche: Übersicht (alle Immobilien) oder eine Immobilie mit den Reitern Zahlungen, Kosten, Abrechnung.
   // Adresse: #uebersicht bzw. #objekt-<id>
-  const SUBS = ['zahlungen', 'kosten', 'abrechnung'];
-  const fromHash = () => { const h = location.hash.slice(1); return h.startsWith('objekt-') ? { part: 'objekt', obj: h.slice(7) } : h === 'uebersicht' || h === 'rechner' || h === 'kalkulation' ? { part: h } : null; };
-  const start = fromHash() || (lsGet('vm-part') === 'objekt' ? { part: 'objekt', obj: lsGet('vm-obj') || '' } : ['rechner', 'kalkulation'].includes(lsGet('vm-part')) ? { part: lsGet('vm-part') } : { part: 'uebersicht' });
+  // Erweiterungen aus vm-plus.js (vor dieser Datei geladen): weitere Reiter je Immobilie (subs) und eigene Bereiche (parts)
+  const PLUS = window.TB_VM_PLUS || { subs: {}, parts: {}, print: null };
+  const SUBS = ['zahlungen', 'kosten', 'abrechnung', ...Object.keys(PLUS.subs)];
+  const PARTS_X = ['rechner', 'kalkulation', ...Object.keys(PLUS.parts)];
+  const fromHash = () => { const h = location.hash.slice(1); return h.startsWith('objekt-') ? { part: 'objekt', obj: h.slice(7) } : h === 'uebersicht' || PARTS_X.includes(h) ? { part: h } : null; };
+  const start = fromHash() || (lsGet('vm-part') === 'objekt' ? { part: 'objekt', obj: lsGet('vm-obj') || '' } : PARTS_X.includes(lsGet('vm-part')) ? { part: lsGet('vm-part') } : { part: 'uebersicht' });
   let part = start.part;
   const ui = { obj: start.obj || lsGet('vm-obj') || '', sub: SUBS.includes(lsGet('vm-sub')) ? lsGet('vm-sub') : 'zahlungen', fold: new Set((lsGet('vm-fold') || '').split(',').filter(Boolean)), payYear: THIS_YEAR, costYear: THIS_YEAR - 1, setYear: THIS_YEAR - 1, form: null, costQ: '', print: null, printAdj: null, costEdit: null, showHidden: false, resOpen: new Set() };
   const curObj = () => { const all = objs(); return all.find(o => o.id === ui.obj) || all[0] || null; };
@@ -322,7 +325,7 @@
   }
 
   // ---------- Bausteine ----------
-  const SUB_LABEL = { zahlungen: ['payments', 'Zahlungen'], kosten: ['receipt_long', 'Kosten'], abrechnung: ['description', 'Abrechnung'] };
+  const SUB_LABEL = { zahlungen: ['payments', 'Zahlungen'], kosten: ['receipt_long', 'Kosten'], abrechnung: ['description', 'Abrechnung'], ...Object.fromEntries(Object.entries(PLUS.subs).map(([k, v]) => [k, v.label])) };
   const subTabs = () => `<div class="vm-subtabs" role="tablist">${SUBS.map(k => `<button role="tab" data-vm="sub" data-s="${k}" aria-selected="${ui.sub === k}">${ms(SUB_LABEL[k][0])} ${SUB_LABEL[k][1]}</button>`).join('')}</div>`;
   const yearChips = (years, cur, act) => `<div class="chips vm-years">${years.map(y => `<button class="chip" data-vm="${act}" data-y="${y}" aria-pressed="${y === cur}">${y}</button>`).join('')}</div>`;
   const stepLine = s => `Kalt ${eur(s.cold)} + Nebenkosten ${eur(s.nk)} = <b>Warm ${eur(warm(s))}</b>`;
@@ -735,6 +738,7 @@
     zahlungen: 'Mieteingänge aus deinen Bankbuchungen, Monat für Monat',
     kosten: 'Umlagefähige Nebenkosten je Jahr und ob die Vorauszahlung reicht',
     abrechnung: 'Nebenkostenabrechnung je Mieter und Jahr – zum Drucken oder als PDF',
+    ...Object.fromEntries(Object.entries(PLUS.subs).map(([k, v]) => [k, v.hint])),
   };
   // Navigation: Übersicht, dann je Immobilie ein Eintrag
   function navObjs() {
@@ -754,7 +758,7 @@
     const btn = $('#sync-btn'); btn.dataset.status = S.status; btn.title = S.statusText || '';
     const main = $('#main');
     document.body.classList.toggle('vm-printing', !!ui.print);
-    if (ui.print) { main.innerHTML = `<div class="page vm-page">${printView()}</div>`; return; }
+    if (ui.print) { main.innerHTML = `<div class="page vm-page">${ui.print.plus ? PLUS.print(ui.print) : printView()}</div>`; return; }
     // Eingaben in offenen Formularen beim Neuzeichnen (z. B. nach dem Abgleich) nicht verlieren
     const keep = {}, fkey = f => f.dataset.vmForm + ':' + (f.dataset.id || f.dataset.obj || '');
     let focus = null;
@@ -773,10 +777,12 @@
       ? `<div class="page vm-page vm-calc-page"><header class="page-head"><div><h1>Bierdeckel</h1><p>Lohnt sich ein Angebot auf den ersten Blick?</p></div></header>${calcView()}</div>`
       : part === 'kalkulation'
       ? `<div class="page vm-page vm-calc-page"><header class="page-head"><div><h1>Kalkulation</h1><p>Lohnt sich die Immobilie – Cashflow, Steuer und Vermögen über die Jahre</p></div></header>${window.TB_VM_KALK.view()}</div>`
+      : PLUS.parts[part]
+      ? `<div class="page vm-page"><header class="page-head"><div><h1>${PLUS.parts[part].title}</h1><p>${PLUS.parts[part].hint}</p></div></header>${PLUS.parts[part].view()}</div>`
       : part === 'uebersicht'
       ? `<div class="page vm-page"><header class="page-head"><div><h1>Vermietung</h1><p>Was gerade gilt: Kaltmiete, Nebenkosten, Warmmiete je Mieter</p></div></header>${overview()}</div>`
       : `<div class="page vm-page"><header class="page-head"><div><h1>${esc(o.name)}</h1><p>${esc(o.addr ? o.addr + ' · ' : '')}${SUB_HINT[ui.sub]}</p></div></header>
-        ${resultHtml(o)}${subTabs()}${ui.sub === 'zahlungen' ? payments() : ui.sub === 'kosten' ? costView() : settleView()}</div>`;
+        ${resultHtml(o)}${subTabs()}${PLUS.subs[ui.sub] ? PLUS.subs[ui.sub].view(o) : ui.sub === 'zahlungen' ? payments() : ui.sub === 'kosten' ? costView() : settleView()}</div>`;
     main.querySelectorAll('[data-vm-form]').forEach(f => [...f.elements].forEach(el => {
       const k = fkey(f) + ':' + el.name + (el.type === 'checkbox' ? ':' + el.value : '');
       if (!el.name || !(k in keep)) return;
@@ -970,6 +976,7 @@
   S.ready.then(() => {
     S.onChange(render);
     render();
+    if (PLUS.start) PLUS.start();
     Promise.resolve(S.sync()).then(() => F.pull()).then(render);
     setInterval(() => { S.sync(); F.pull(); }, 15 * 60e3);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { S.sync(); F.pull(); } });
@@ -977,5 +984,8 @@
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('vm-sw.js', { scope: './vermietung.html' }).catch(() => {});
   }
-  window.TB_VERMIETUNG = { _test: { settle, forecast, payGrid, paysOf, payMonth, keyShare, daysIn, rentIn, stepAt } };
+  // Schnittstelle für vm-plus.js (Fristen, Anlage V, Mieter-Akte, Reparaturen, Vermögensverlauf)
+  const api = { S, F, ui, eur, de, num, esc, ms, fmt, fold, todayISO, parseEuro, parseNum, pctTxt, save, toast, rerender, go, render,
+    objs, obj, tens, ten, costs, current, steps, stepAt, warm, rentIn, payGrid, paysOf, payMonth, monthResult, forecast, settle, sender, loansAll, loanNow, assetValue, bank, txLabel, curObj, settings };
+  window.TB_VERMIETUNG = { api, _test: { settle, forecast, payGrid, paysOf, payMonth, keyShare, daysIn, rentIn, stepAt } };
 })();
