@@ -660,7 +660,8 @@
     const p12 = profitLast12(counted);
     const ts0 = taxSettings();
     const listRent = f.budgets.filter(b => b.g === 'in').reduce((s, b) => s + perMonth(b), 0) * 12;
-    const rentAuto = listRent || p12.rent;
+    const rmV = rentalMonth();
+    const rentAuto = rmV ? rmV.vv * 12 : listRent || p12.rent; // Überschuss aus der Vermietungs-App, sonst (alt) volle Mieten
     const ts = { ...ts0, mietgewinn: ts0.mietgewinn == null ? rentAuto : ts0.mietgewinn };
     const need = needed(f.budgets, fc.tax / 100, fc.save, ts);
     const t12 = taxesFor(p12.profit, ts);
@@ -693,7 +694,7 @@
           <label class="fin-count"><input type="checkbox" data-t="splitting" ${ts.splitting ? 'checked' : ''}> verheiratet, Zusammenveranlagung (Splitting)</label>
           <label class="fin-count"><input type="checkbox" data-t="kirche" ${ts.kirche ? 'checked' : ''}> Kirchensteuer (8 %)</label>
           <label>Hebesatz Gewerbesteuer <input type="number" min="0" max="900" step="5" value="${ts.hebesatz}" data-t="hebesatz" class="fin-tax"> %</label>
-          <label>Mieteinkünfte pro Jahr <input type="text" inputmode="decimal" value="${ts0.mietgewinn == null ? '' : (ts0.mietgewinn / 100).toLocaleString('de-DE')}" placeholder="${(rentAuto / 100).toLocaleString('de-DE', { maximumFractionDigits: 0 })} (Mieten voll)" data-t="mietgewinn" class="fin-tax wide"> €</label>
+          <label>Mieteinkünfte pro Jahr <input type="text" inputmode="decimal" value="${ts0.mietgewinn == null ? '' : (ts0.mietgewinn / 100).toLocaleString('de-DE')}" placeholder="${(rentAuto / 100).toLocaleString('de-DE', { maximumFractionDigits: 0 })} (${rmV ? 'Überschuss aus der Vermietungs-App' : 'Mieten voll'})" data-t="mietgewinn" class="fin-tax wide"> €</label>
           <label>Abzüge pro Jahr <input type="text" inputmode="decimal" value="${ts.abzuege ? (ts.abzuege / 100).toLocaleString('de-DE') : ''}" placeholder="0" data-t="abzuege" class="fin-tax wide"> €</label>
           <button class="btn small" data-fin="tax-save">Speichern</button>
         </div>
@@ -1145,6 +1146,7 @@
     const inv = o.inv.reduce((s, x) => s + (x.a || 0), 0), todo = o.todo.reduce((s, x) => s + (x.a || 0), 0);
     const rate = mpSettings().rate;
     const net = inv + todo, taxRes = Math.round(Math.max(0, net) * rate / 100);
+    const rm = rentalMonth(); // Steuer auf Mieteinkünfte gehört mit aufs Steuerkonto (negativ = Ersparnis)
     const assets = Object.entries(w.assets).filter(([, a]) => a.amount).sort((x, y) => y[1].amount - x[1].amount);
     const editList = ([l, label]) => {
       const rows = [...o[l], ...Array((ui.msExtra || {})[l] || 0).fill({ n: '', a: 0 })];
@@ -1157,7 +1159,7 @@
     return `<div class="ms-grid">
       ${card('y', 'Einnahmen privat', sumAcc(p) + openSum(inP), p.map(accRow).join('') + inP.map(postRow).join(''), 'Kontostände + noch erwartete Einnahmen')}
       ${card('r', 'Ausgaben privat', openSum(outP), outP.map(postRow).join(''), 'noch offen')}
-      ${card('y', 'Einnahmen geschäftlich', sumAcc(b) + net - taxRes, b.map(accRow).join('') + (net ? row('Offene Rechnungen netto', net) + row(`Voraussichtliche Steuer (${rate} %)`, -taxRes) : ''), 'Kontostände + offene Rechnungen − Steuer')}
+      ${card('y', 'Einnahmen geschäftlich', sumAcc(b) + net - taxRes - (rm ? rm.tax : 0), b.map(accRow).join('') + (net ? row('Offene Rechnungen netto', net) + row(`Voraussichtliche Steuer (${rate} %)`, -taxRes) : '') + (rm && rm.tax ? row(rm.tax > 0 ? 'Steuer auf Mieteinkünfte im Monat' : 'Steuerersparnis Vermietung im Monat', -rm.tax, `≈ ${String(rm.rate).replace('.', ',')} % auf ${eur(rm.vv)} Überschuss, aufs Steuerkonto`) : ''), 'Kontostände + offene Rechnungen − Steuer')}
       ${card('r', 'Ausgaben geschäftlich', openSum(bizP), bizP.map(postRow).join(''), 'noch offen')}
       ${card('g wide', 'Rücklagen & Vermögen', sumAcc(r) + assets.reduce((s, [, a]) => s + a.amount, 0), r.map(accRow).join('') + assets.map(assetRow).join('') + row('Vermögen gesamt', w.total, '', 'tot'))}
       ${(() => {
@@ -1270,6 +1272,35 @@
     const pick = gs => b.filter(x => gs.includes(x.g)).sort((x, y) => y.amount - x.amount).map(x => ({ n: x.name, a: x.amount }));
     return { saved: false, from: null, lists: { pin: pick(['in']), pout: pick(['out', 'save']), bin: [], bout: pick(['biz']) } };
   }
+  // Einkünfte aus Vermietung für die Steuer, gerechnet wie in der Vermietungs-App (fmeta robj/rten/rcost): je Immobilie
+  // Warmmiete der aktuellen Mieter − alle Kosten (neuester Jahreswert je Kostenart) ÷ 12 − Zinsen der verknüpften
+  // Kredite − AfA ÷ 12. Steuer darauf mit dem Steuersatz aus der Vermietungs-App (vm-settings.taxRate, Standard 42 %);
+  // negativ = Steuerersparnis. null, solange keine Immobilie angelegt ist.
+  function rentalMonth() {
+    const objs = S.fmeta.filter(m => m.type === 'robj');
+    if (!objs.length) return null;
+    const iso = todayISO();
+    const fold = x => String(x || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/\s+/g, ' ').trim();
+    let vv = 0;
+    for (const o of objs) {
+      const tens = S.fmeta.filter(m => m.type === 'rten' && m.obj === o.id && (m.start || '0000') <= iso && (!m.end || m.end >= iso));
+      const rent = tens.reduce((sum, t) => {
+        const st = (t.steps || []).slice().sort((a, b) => a.from.localeCompare(b.from));
+        let cur = null; for (const x of st) if (x.from <= iso) cur = x;
+        cur = cur || st[0];
+        return sum + (cur ? (cur.cold || 0) + (cur.nk || 0) : 0);
+      }, 0);
+      const by = {};
+      for (const c of S.fmeta.filter(m => m.type === 'rcost' && m.obj === o.id)) { const e = by[fold(c.name)] = by[fold(c.name)] || {}; e[c.year] = (e[c.year] || 0) + (c.amount || 0); }
+      const cost = Math.round(Object.values(by).reduce((sum, e) => sum + e[Math.max(...Object.keys(e).map(Number))], 0) / 12);
+      const zins = (o.loans || []).map(id => loanEntries().find(l => l.id === id)).filter(Boolean)
+        .reduce((sum, l) => { const r = loanAt(l, iso) || { bal: l.principal || 0 }; return sum + Math.min(l.payment || 0, Math.round((r.bal || 0) * (l.rate || 0) / 1200)); }, 0);
+      vv += rent - cost - zins - Math.round((o.afa || 0) / 12);
+    }
+    const st = S.fmeta.find(m => m.id === 'vm-settings') || {};
+    const rate = st.taxRate == null || st.taxRate === '' ? 42 : +st.taxRate;
+    return { vv, rate, tax: Math.round(vv * rate / 100) };
+  }
   function mpCalc(lists, ts, fixedRate) {
     const sum = l => (lists[l] || []).reduce((s, r) => s + (r.a || 0), 0);
     const r = { pin: sum('pin'), pout: sum('pout'), bin: sum('bin'), bout: sum('bout') };
@@ -1278,9 +1309,11 @@
       const t = taxesFor(Math.max(0, r.profit) * 12, ts);
       r.tax = t.total / 12; r.rate = t.rate; r.taxes = t;
     } else { r.tax = Math.max(0, r.profit) * fixedRate; r.rate = fixedRate; }
+    const rm = !ts.auto && rentalMonth();
+    r.rentTax = rm ? rm.tax : 0; r.rentRate = rm ? rm.rate : 0;
     r.afterTax = r.profit - r.tax;
     r.ust = r.bin * UST_RATE;
-    r.left = r.afterTax + r.pin - r.pout;
+    r.left = r.afterTax + r.pin - r.pout - r.rentTax;
     return r;
   }
   // Steuer in der Planung: fester Satz (sicher, Standard 30 %) oder nach Tarif; synchronisiert in fmeta {id: 'mp-settings'}
@@ -1291,7 +1324,8 @@
     const cur = todayISO().slice(0, 7);
     const key = ui.mpMonth || addMonthsKey(cur, 1);
     const ts0 = taxSettings();
-    const rentAuto = budgetEntries().filter(b => b.g === 'in').reduce((s, b) => s + perMonth(b), 0) * 12 || profitLast12(counted).rent;
+    const rmV = rentalMonth();
+    const rentAuto = rmV ? rmV.vv * 12 : budgetEntries().filter(b => b.g === 'in').reduce((s, b) => s + perMonth(b), 0) * 12 || profitLast12(counted).rent;
     const ts = { ...ts0, mietgewinn: ts0.mietgewinn == null ? rentAuto : ts0.mietgewinn };
     const sheet = mpSheet(key);
     const ms0 = mpSettings();
@@ -1330,6 +1364,7 @@
           ${line('− Ausgaben geschäftlich', -c.bout)}
           ${line('Gewinn vor Steuern', c.profit, 'tot')}
           ${line('− Steuern (Rücklage)', -c.tax || 0)}
+          ${c.rentTax ? line(c.rentTax > 0 ? `− Steuer auf Mieteinkünfte (≈ ${String(c.rentRate).replace('.', ',')} %)` : `+ Steuerersparnis Vermietung (≈ ${String(c.rentRate).replace('.', ',')} %)`, -c.rentTax) : ''}
           ${taxSwitch}<small class="mp-note">${taxInfo}</small>
           ${line('Gewinn nach Steuern', c.afterTax, 'tot')}
           ${line('+ Einnahmen privat', c.pin)}
