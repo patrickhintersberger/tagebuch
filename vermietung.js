@@ -4,7 +4,7 @@
 // und die Nebenkostenabrechnung als Druckansicht (PDF über „Drucken“).
 // Daten in fmeta (alle Beträge in Cent, synchronisiert wie die übrigen Finanz-Einstellungen):
 //   {type: 'robj', name, addr, area (m² gesamt), units, persons, loans: [IDs der Kredite aus der Finanzen-App], afa (Cent/Jahr), asset (Name des Sachwerts in der Finanzen-App)}                       Immobilie
-//   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
+//   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), fcHide (Prognose in Übersicht aus), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
 //   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, pct (davon umlagefähig, %), tx: [...], note, est}
 //   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days, taxRate}             Absender der Abrechnung
 //   {id: 'vm-hidden', type: 'rhide', tx: [...]}                                         ausgeblendete Mieteingänge
@@ -137,7 +137,12 @@
     const state = !items.length ? 'none' : Math.abs(diff) < 500 ? 'ok' : diff < 0 ? 'low' : 'high';
     return { items, yearly, monthly, nk, suggest, diff, state };
   }
-  function forecastHtml(t) {
+  // closable: in der Übersicht mit ✕ ausblendbar (rten.fcHide, je Mieter); unter „Kosten“ steht der Hinweis immer
+  function forecastHtml(t, closable) {
+    const html = forecastText(t);
+    return closable ? html.replace('</p>', `<button class="icon-btn vm-fc-x" data-vm="fc-hide" data-id="${esc(t.id)}" title="Hinweis in der Übersicht ausblenden (unter „Kosten“ bleibt er)" aria-label="Ausblenden">${ms('close')}</button></p>`) : html;
+  }
+  function forecastText(t) {
     const f = forecast(t);
     if (f.state === 'none') return `<p class="vm-fc"><span class="ms">info</span> Noch keine Kosten erfasst – unter „Kosten“ eintragen, dann zeigt die App hier, ob die Vorauszahlung reicht.</p>`;
     const head = `Kosten ${eur(f.yearly)} im Jahr = <b>${eur(f.monthly)}</b> im Monat · Vorauszahlung <b>${eur(f.nk)}</b>`;
@@ -392,7 +397,7 @@
           <div class="vm-ten-head"><div><b>${esc(t.name)}</b><small>seit ${fmt(t.start)}${t.persons ? ` · ${t.persons} Pers.` : ''}${t.area ? ` · ${num(t.area)} m²` : ''}${t.end ? ` · Auszug ${fmt(t.end)}` : ''}</small></div>
             <span class="vm-paid ${paid ? 'ok' : 'miss'}">${ms(paid ? 'check_circle' : 'schedule')} Miete ${MONTHS_LONG[m - 1]} ${paid ? 'eingegangen' : thisM.istSum ? `teilweise (${eur(thisM.istSum)})` : 'noch offen'}</span></div>
           ${s ? `<div class="vm-rent"><div><span>Kaltmiete</span><b>${eur(s.cold)}</b></div><div><span>Nebenkosten</span><b>${eur(s.nk)}</b></div><div><span>Warmmiete</span><b>${eur(warm(s))}</b></div><div><span>gilt seit</span><b>${fmt(s.from)}</b></div></div>` : '<p class="hint">Noch keine Miete eingetragen.</p>'}
-          ${forecastHtml(t)}
+          ${t.fcHide ? '' : forecastHtml(t, true)}
           ${st.length > 1 ? `<details class="vm-hist"><summary>Mietverlauf (${st.length})</summary>${st.slice().reverse().map((x, i) => `<div class="ms-row"><span>ab ${fmt(x.from)}</span><span>${stepLine(x)}</span><button class="icon-btn" data-vm="step-del" data-id="${esc(t.id)}" data-from="${esc(x.from)}" aria-label="Eintrag löschen" title="Eintrag löschen"${st.length === 1 ? ' hidden' : ''}>${ms('close')}</button></div>`).join('')}</details>` : ''}
           ${f.kind === 'step' && f.id === t.id ? stepForm(t) : ''}
           <div class="row-btns left">
@@ -478,7 +483,7 @@
         <div><span>${diff >= 0 ? 'Plus' : 'Minus'} pro Monat</span><b class="${diff >= 0 ? 'ok' : 'bad'}">${diff >= 0 ? '+' : ''}${eur(Math.round(diff / 12))}</b><small>${diff >= 0 ? 'Guthaben für den Mieter' : 'Nachzahlung vom Mieter'}: ${eur(Math.abs(diff))} im Jahr</small></div>
         <div><span>Nicht umlagefähig pro Monat</span><b>${eur(Math.round(totNul / 12))}</b><small>${eur(totNul)} im Jahr · trägst du selbst</small></div>
       </section>
-      ${current(o).map(t => `<section class="set vm-fc-box"><h3>Reicht die Vorauszahlung von ${esc(t.name)}?</h3>${forecastHtml(t)}<p class="hint">Gerechnet mit dem neuesten Wert jeder Kostenart (auch aus Vorjahren, falls für ${THIS_YEAR} noch nichts da ist), dem Umlageschlüssel und geteilt durch 12.</p></section>`).join('')}
+      ${current(o).map(t => `<section class="set vm-fc-box"><h3>Reicht die Vorauszahlung von ${esc(t.name)}?</h3>${forecastHtml(t)}<p class="hint">Gerechnet mit dem neuesten Wert jeder Kostenart (auch aus Vorjahren, falls für ${THIS_YEAR} noch nichts da ist), dem Umlageschlüssel und geteilt durch 12.</p>${t.fcHide ? `<div class="row-btns left"><button class="chip" data-vm="fc-show" data-id="${esc(t.id)}">In der Übersicht wieder anzeigen</button></div>` : ''}</section>`).join('')}
       <section class="set"><h3>Kosten ${y} – ${esc(o.name)}</h3>
         ${list.length ? `<div class="ct-table fin-table vm-table"><table><thead><tr><th>Kostenart</th><th>Im Jahr</th><th>Umlagefähig</th><th>Pro Monat (umlagef.)</th><th>Schlüssel</th><th>Quelle</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody>
           <tfoot><tr class="tot"><th>Umlagefähig gesamt</th><td></td><td>${eur(totUl)}</td><td>${eur(Math.round(totUl / 12))}</td><td colspan="3"></td></tr></tfoot></table></div>`
@@ -685,6 +690,8 @@
     } else if (a === 'pay-hide') { setHidden([...hiddenTx(), b.dataset.tx]); toast('Ausgeblendet. In der Finanzen-App bleibt die Buchung.'); }
     else if (a === 'pay-hide-all') { const l = unassigned(+b.dataset.y); setHidden([...hiddenTx(), ...l.map(x => x.id)]); toast(`${l.length} Buchungen ausgeblendet.`); }
     else if (a === 'pay-unhide') { const h = hiddenTx(); h.delete(b.dataset.tx); setHidden([...h]); }
+    else if (a === 'fc-hide') { save({ ...ten(id), fcHide: true }); toast('Ausgeblendet – unter „Kosten“ siehst du den Hinweis weiterhin.'); }
+    else if (a === 'fc-show') { const t = ten(id); const n = { ...t }; delete n.fcHide; save(n); }
     else if (a === 'pay-show-hidden') { ui.showHidden = !ui.showHidden; rerender(); }
     else if (a === 'cost-show-hidden') { ui.showHiddenCost = !ui.showHiddenCost; rerender(); }
     else if (a === 'cost-edit') { ui.costEdit = id; rerender(); const f = $('#vm-cost-form'); if (f) f.scrollIntoView({ block: 'start' }); }

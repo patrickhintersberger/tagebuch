@@ -1082,6 +1082,8 @@ img.missing { opacity: .35; }
 .vm-rent span { color: var(--ink-2); font-size: 12.5px; }
 .vm-rent b { font-size: 18px; font-variant-numeric: tabular-nums; }
 .vm-fc { font-size: 14px; margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: rgba(127,127,127,.08); }
+.vm-fc:has(.vm-fc-x) { position: relative; padding-right: 40px; }
+.vm-fc-x { position: absolute; top: 2px; right: 2px; width: 32px; height: 32px; }
 .vm-fc.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .vm-fc.low { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .vm-fc.high { background: var(--accent-soft); }
