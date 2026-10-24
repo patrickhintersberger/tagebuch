@@ -1097,6 +1097,7 @@ img.missing { opacity: .35; }
 .vm-table tr.vm-off th, .vm-table tr.vm-off td { color: var(--ink-3); }
 .vm-table .vm-act { white-space: nowrap; }
 .vm-table .icon-btn { display: inline-grid; width: 32px; height: 32px; }
+.vm-doc { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
 .vm-sub { color: var(--ink-3); font-weight: 400; font-size: 13px; }
 .vm-settle { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--line); }
 .vm-settle > div:first-child { flex: 1 1 200px; }

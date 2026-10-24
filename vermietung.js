@@ -4,7 +4,7 @@
 // und die Nebenkostenabrechnung als Druckansicht (PDF über „Drucken“).
 // Daten in fmeta (alle Beträge in Cent, synchronisiert wie die übrigen Finanz-Einstellungen):
 //   {type: 'robj', name, addr, area (m² gesamt), units, persons}                       Immobilie
-//   {type: 'rten', obj, name, addr, persons, area, start, end, match, steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
+//   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
 //   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, tx: [...], note, est}
 //   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days}               Absender der Abrechnung
 (function () {
@@ -258,6 +258,7 @@
         <label>Auszug (leer = läuft)<input name="end" type="date" value="${esc(v.end || '')}"></label>
         <label>Personen<input name="persons" inputmode="numeric" value="${esc(v.persons || '')}"></label>
         <label>Wohnfläche (m²)<input name="area" inputmode="decimal" value="${v.area ? esc(String(v.area).replace('.', ',')) : ''}"></label>
+        <label class="wide">Mietvertrag (Link, z. B. Google Drive)<input name="doc" type="url" inputmode="url" placeholder="https://drive.google.com/…" value="${esc(v.doc)}"></label>
         <label class="wide">Mieteingang erkennen an (Name in der Überweisung, mehrere mit Komma)<input name="match" list="vm-payers" placeholder="z. B. Nachname" value="${esc(v.match)}"></label>
         ${first ? `<label>Kaltmiete<input name="cold" inputmode="decimal" required placeholder="0,00"></label>
         <label>Nebenkosten-Vorauszahlung<input name="nk" inputmode="decimal" required placeholder="0,00"></label>` : ''}
@@ -311,6 +312,7 @@
           <div class="row-btns left">
             <button class="btn small" data-vm="print" data-id="${esc(t.id)}" data-y="${y - 1}">${ms('description')} Abrechnung ${y - 1}</button>
             <button class="chip" data-vm="step-new" data-id="${esc(t.id)}">${ms('trending_up')} Miete ändern</button>
+            ${t.doc ? `<a class="chip vm-doc" href="${esc(t.doc)}" target="_blank" rel="noopener">${ms('description')} Mietvertrag</a>` : `<button class="chip" data-vm="ten-edit" data-id="${esc(t.id)}" data-focus="doc">${ms('link')} Mietvertrag verlinken</button>`}
             <button class="chip" data-vm="ten-edit" data-id="${esc(t.id)}">${ms('edit')} Mieter</button>
             <button class="chip" data-vm="go-pay" data-id="${esc(o.id)}">${ms('payments')} Zahlungen</button>
           </div></div>`;
@@ -541,7 +543,11 @@
     else if (a === 'obj-new') { ui.form = { kind: 'obj' }; rerender(); }
     else if (a === 'obj-edit') { ui.form = { kind: 'obj', id }; rerender(); }
     else if (a === 'ten-new') { ui.form = { kind: 'ten', obj: id }; rerender(); }
-    else if (a === 'ten-edit') { ui.form = { kind: 'ten', id }; rerender(); }
+    else if (a === 'ten-edit') {
+      ui.form = { kind: 'ten', id }; rerender();
+      const el = b.dataset.focus && $(`[data-vm-form="ten"][data-id="${id}"] [name="${b.dataset.focus}"]`);
+      if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); }
+    }
     else if (a === 'step-new') { ui.form = { kind: 'step', id }; rerender(); }
     else if (a === 'form-close') { ui.form = null; rerender(); }
     else if (a === 'obj-del') {
@@ -611,7 +617,7 @@
       ui.obj = o.id; lsSet('vm-obj', o.id); ui.form = null; toast('Immobilie gespeichert.');
     } else if (kind === 'ten') {
       const old = id ? ten(id) : null;
-      const base = { name: v('name'), addr: v('addr'), start: v('start'), end: v('end'), persons: parseNum(v('persons')), area: parseNum(v('area')), match: v('match') };
+      const base = { name: v('name'), addr: v('addr'), start: v('start'), end: v('end'), persons: parseNum(v('persons')), area: parseNum(v('area')), match: v('match'), doc: v('doc') };
       if (base.end && base.end < base.start) { toast('Auszug liegt vor dem Einzug.'); return; }
       if (old) save({ ...old, ...base });
       else {
