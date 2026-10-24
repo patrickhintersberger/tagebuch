@@ -12,8 +12,9 @@
   const eur = c => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
   const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
-  const PARTS = ['monat', 'uebersicht', 'jahr', 'vermoegen', 'kredite', 'planung', 'vorschau', 'gruppen'];
-  const MORE = ['jahr', 'kredite', 'planung', 'vorschau']; // am Handy hinter „Mehr“
+  const X = window.TB_FIN_EXTRA; // Rückblick, Steuermappe, Belege, Erstattungen, Freiheits-Zahl (fin-extra.js)
+  const PARTS = ['monat', 'uebersicht', 'jahr', 'vermoegen', 'kredite', 'planung', 'vorschau', 'rueckblick', 'steuer', 'gruppen'];
+  const MORE = ['jahr', 'kredite', 'planung', 'vorschau', 'rueckblick', 'steuer']; // am Handy hinter „Mehr“
   let part = PARTS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (PARTS.includes(lsGet('fin-part')) ? lsGet('fin-part') : 'monat');
 
   function toast(msg) {
@@ -28,10 +29,16 @@
     const nb = $('#notify-btn');
     if (nb) nb.hidden = push.on || !F.bankCfg() || !(F.bankCfg() || {}).key;
     if (part === 'gruppen') window.TB_FIN_GRUPPEN.view($('#main')); // Gruppen wie Splitwise (fin-gruppen.js)
+    else if (X && X.PARTS.includes(part)) X.view($('#main'), part);
     else F.view($('#main'), part);
+    if (X && !X.PARTS.includes(part)) X.leave();
+    const note = X && X.notice(part), head = $('#main .page-head');
+    if (note && head) head.insertAdjacentHTML('afterend', note);
     pushCard();
     pops();
+    if (X) X.maintain();
   }
+  window.TB_FIN_RENDER = () => render();
   function go(p) {
     if (part === 'gruppen' && p !== 'gruppen') window.TB_FIN_GRUPPEN.leave();
     part = p; lsSet('fin-part', p);
