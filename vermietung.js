@@ -3,7 +3,7 @@
 // den Bankbuchungen, umlagefähige Kosten je Jahr (auch aus Bankbuchungen) mit Umlageschlüssel, Prognose der Vorauszahlung
 // und die Nebenkostenabrechnung als Druckansicht (PDF über „Drucken“).
 // Daten in fmeta (alle Beträge in Cent, synchronisiert wie die übrigen Finanz-Einstellungen):
-//   {type: 'robj', name, addr, area (m² gesamt), units, persons, loans: [IDs der Kredite aus der Finanzen-App], afa (Cent/Jahr), asset (Name des Sachwerts in der Finanzen-App)}                       Immobilie
+//   {type: 'robj', name, addr, area (m² gesamt), units, persons, loans: [IDs der Kredite aus der Finanzen-App], afa (Cent/Jahr), asset (Name des Sachwerts in der Finanzen-App), sender {landlord, laddr, place, iban, days}}                       Immobilie
 //   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), toName/salut (Adressfeld/Anrede im Brief), fcHide (Prognose in Übersicht aus), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
 //   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, pct (davon umlagefähig, %), tx: [...], note, est}
 //   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days, taxRate}             Absender der Abrechnung
@@ -54,6 +54,9 @@
   const costs = (oid, year) => S.fmeta.filter(m => m.type === 'rcost' && m.obj === oid && (year == null || m.year === year))
     .sort((a, b) => (a.umlage === false) - (b.umlage === false) || (a.name || '').localeCompare(b.name || ''));
   const settings = () => S.fmeta.find(m => m.id === 'vm-settings') || {};
+  // Absender der Abrechnung je Immobilie (robj.sender); ohne eigenen Eintrag gilt der frühere gemeinsame aus vm-settings
+  const SENDER = ['landlord', 'laddr', 'place', 'iban', 'days'];
+  const sender = o => { const g = settings(), x = (o && o.sender) || null; return x || Object.fromEntries(SENDER.map(k => [k, g[k]])); };
   // Umlagefähiger Teil einer Kostenart: z. B. Hausgeld nur zu 70 % (Rest = Verwaltung, Rücklage …). pct fehlt = 100 %.
   const pctOf = c => c.umlage === false ? 0 : c.pct == null ? 100 : +c.pct;
   const ulAmt = c => Math.round((c.amount || 0) * pctOf(c) / 100);
@@ -520,7 +523,7 @@
   function settleView() {
     const y = ui.setYear;
     const years = [...new Set([THIS_YEAR, THIS_YEAR - 1, THIS_YEAR - 2, ...S.fmeta.filter(m => m.type === 'rcost').map(c => c.year)])].filter(x => x <= THIS_YEAR).sort((a, b) => b - a);
-    const st = settings();
+    const st = sender(curObj());
     const cards = [curObj()].filter(Boolean).map(o => {
       const list = tens(o.id).filter(t => daysIn(t, y) > 0);
       return `<section class="set"><h3>${ms('home')} ${esc(o.name)}</h3>
@@ -535,21 +538,22 @@
     }).join('');
     return `${yearChips(years, y, 'set-year')}
       ${cards || '<p class="hint">Zuerst unter „Übersicht“ eine Immobilie mit Mieter anlegen.</p>'}
-      <section class="set"><h3>Absender auf der Abrechnung</h3>
-        <form class="vm-grid" data-vm-form="settings">
+      ${curObj() ? `<section class="set"><h3>Absender auf der Abrechnung – ${esc(curObj().name)}</h3>
+        <p class="hint">Gilt nur für diese Immobilie.${curObj().sender ? '' : ' Noch nicht gespeichert – vorausgefüllt mit dem bisherigen Absender.'}</p>
+        <form class="vm-grid" data-vm-form="settings" data-id="${esc(curObj().id)}">
           <label>Vermieter (Name)<input name="landlord" value="${esc(st.landlord)}" placeholder="Vor- und Nachname"></label>
           <label>Anschrift<input name="laddr" value="${esc(st.laddr)}" placeholder="Straße Nr., PLZ Ort"></label>
           <label>Ort für das Datum<input name="place" value="${esc(st.place)}" placeholder="z. B. Mering"></label>
           <label>IBAN für Nachzahlungen<input name="iban" value="${esc(st.iban)}" placeholder="DE…"></label>
           <label>Zahlungsfrist (Tage)<input name="days" inputmode="numeric" value="${esc(st.days || 30)}"></label>
           <div class="row-btns left wide"><button class="btn small">Speichern</button></div>
-        </form></section>`;
+        </form></section>` : ''}`;
   }
 
   function printView() {
     const t = ten(ui.print.id);
     if (!t) { ui.print = null; return ''; }
-    const r = settle(t, ui.print.y), o = r.o, st = settings();
+    const r = settle(t, ui.print.y), o = r.o, st = sender(r.o);
     const adj = ui.printAdj != null ? ui.printAdj : r.fc.state === 'low' || r.fc.state === 'high';
     const today = todayISO(), due = addDays(today, +(st.days || 30));
     const nd = new Date(); nd.setDate(1); nd.setMonth(nd.getMonth() + 2);
@@ -782,8 +786,9 @@
       save({ ...settings(), id: 'vm-settings', type: 'rset', taxRate: r }); toast(`Steuersatz ${pctTxt(r)} übernommen.`);
     } else if (kind === 'cost-q') { ui.costQ = v('q'); rerender(); }
     else if (kind === 'settings') {
-      save({ ...settings(), id: 'vm-settings', type: 'rset', landlord: v('landlord'), laddr: v('laddr'), place: v('place'), iban: v('iban').toUpperCase(), days: parseNum(v('days')) || 30 });
-      toast('Absender gespeichert.');
+      const o = obj(id); if (!o) return;
+      save({ ...o, sender: { landlord: v('landlord'), laddr: v('laddr'), place: v('place'), iban: v('iban').toUpperCase(), days: parseNum(v('days')) || 30 } });
+      toast(`Absender für ${o.name} gespeichert.`);
     }
   }
   window.addEventListener('hashchange', () => { const h = fromHash(); if (h && (h.part !== part || (h.obj && h.obj !== ui.obj))) go(h.part, h.obj); });
