@@ -155,8 +155,10 @@
   }
 
   // ---------- Monatsergebnis je Immobilie ----------
-  // Was am Monatsende übrig bleibt: Warmmiete (Soll) − alle Kosten der Immobilie (neuester Jahreswert je Kostenart, auch
-  // nicht umlagefähige, ÷ 12) − Kreditrate(n). Die Kredite kommen aus der Finanzen-App (Bereich Kredite, fmeta 'loan'),
+  // Was am Monatsende übrig bleibt: Kaltmiete − Kosten, die der Vermieter selbst trägt − Kreditrate(n). Die Nebenkosten
+  // sind ein durchlaufender Posten: Vorauszahlung minus umlagefähiger Anteil (Prognose je Mieter) ist das künftige
+  // Guthaben des Mieters (bzw. seine Nachzahlung) und zählt nicht als Gewinn. Eigene Kosten = alle Kosten (neuester
+  // Jahreswert je Kostenart, ÷ 12) − was davon auf die Mieter umgelegt wird. Die Kredite kommen aus der Finanzen-App (Bereich Kredite, fmeta 'loan'),
   // an der Immobilie verknüpft über robj.loans [IDs]. Zinsen = Restschuld heute × Sollzins ÷ 12, der Rest der Rate ist Tilgung.
   const loansAll = () => S.fmeta.filter(m => m.type === 'loan' && m.name && m.start);
   function loanNow(l) {
@@ -166,7 +168,10 @@
   }
   function monthResult(o) {
     const iso = todayISO();
-    const rent = current(o).reduce((s2, t) => s2 + warm(stepAt(t, iso) || steps(t)[0]), 0);
+    const cur = current(o), stp = t => stepAt(t, iso) || steps(t)[0] || {};
+    const rent = cur.reduce((s2, t) => s2 + warm(stp(t)), 0);
+    const cold = cur.reduce((s2, t) => s2 + (stp(t).cold || 0), 0), nkPre = cur.reduce((s2, t) => s2 + (stp(t).nk || 0), 0);
+    const tenantShare = cur.reduce((s2, t) => s2 + forecast(t).monthly, 0); // umlagefähige Kosten, die die Mieter tragen
     const by = {};
     for (const c of costs(o.id)) {
       const e = by[fold(c.name)] = by[fold(c.name)] || {};
@@ -174,19 +179,20 @@
     }
     const costYear = Object.values(by).reduce((s2, e) => s2 + e[Math.max(...Object.keys(e).map(Number))], 0);
     const cost = Math.round(costYear / 12);
+    const ownCost = cost - tenantShare, nkBack = nkPre - tenantShare; // nkBack > 0: Guthaben des Mieters, < 0: Nachzahlung
     const loans = (o.loans || []).map(id => loansAll().find(l => l.id === id)).filter(Boolean).map(loanNow);
     const zins = loans.reduce((s2, x) => s2 + x.zins, 0), tilg = loans.reduce((s2, x) => s2 + x.tilg, 0);
-    const result = rent - cost - zins - tilg;
+    const result = cold - ownCost - zins - tilg;
     // Grobe Steuer (keine Steuerberatung): Einkünfte aus Vermietung = Miete − Kosten − Zinsen − AfA (Abschreibung);
     // Tilgung ist nicht absetzbar. Mal persönlichem Steuersatz (Einstellung, Standard 42 %). Negativ = Ersparnis.
     const afa = Math.round((o.afa || 0) / 12);
-    const vv = rent - cost - zins - afa;
+    const vv = cold - ownCost - zins - afa;
     const rate = taxRate();
     const tax = Math.round(vv * rate / 100);
     // Vermögenswert (Finanzen-App, Bereich Vermögen: fmeta 'asset', letzter Wert bis heute) gegen Restschuld der Kredite
     const value = o.asset ? assetValue(o.asset) : null;
     const debt = loans.reduce((s2, x) => s2 + x.bal, 0);
-    return { rent, cost, loans, zins, tilg, result, profit: result + tilg, afa, vv, rate, tax, after: result - tax, value, debt };
+    return { rent, cold, nkPre, tenantShare, ownCost, nkBack, cost, loans, zins, tilg, result, profit: result + tilg, afa, vv, rate, tax, after: result - tax, value, debt };
   }
   const assetNames = () => [...new Set(S.fmeta.filter(m => m.type === 'asset' && m.name && (m.amount || 0) > 0).map(m => m.name))].sort();
   function assetValue(name) {
@@ -207,12 +213,13 @@
         ${r.value != null ? `<span class="vm-res-eq">Wert ${eur(r.value)} · Kredite ${eur(-r.debt)} · <b>Eigenkapital ${eur(r.value - r.debt)}</b>${r.value ? ` (${Math.round((r.value - r.debt) / r.value * 100)} %)` : ''}</span>`
           : `<span class="vm-res-eq">Vermögenswert noch nicht verknüpft – unter „Ändern“ auswählen.</span>`}</summary>
       <div class="vm-res-body">
-      ${line('Warmmiete', r.rent)}
-      ${line('Kosten der Immobilie (alle, ÷ 12)', -r.cost)}
+      ${line('Kaltmiete', r.cold)}
+      ${line('Kosten, die du selbst trägst (nicht umlagefähig, ÷ 12)', -r.ownCost)}
+      <p class="hint">Nebenkosten laufen durch: Vorauszahlung ${eur(r.nkPre)} − umlagefähige Kosten ${eur(r.tenantShare)} = ${r.nkBack >= 0 ? `${eur(r.nkBack)} Guthaben des Mieters` : `${eur(-r.nkBack)} Nachzahlung des Mieters`} im Monat (≈ ${eur(Math.abs(r.nkBack) * 12)} im Jahr). Das zählt nicht als dein Gewinn, sondern geht mit der Abrechnung ${r.nkBack >= 0 ? 'zurück' : 'von ihm an dich'}.</p>
       ${r.loans.map(x => line(`${esc(x.l.name)}: Zinsen`, -x.zins) + line(`${esc(x.l.name)}: Tilgung`, -x.tilg)).join('') || `<p class="hint">Kein Kredit verknüpft – unter „Ändern“ den Kredit aus der Finanzen-App auswählen.</p>`}
       ${line('Bleibt am Monatsende (vor Steuern)', r.result, 'tot')}
       <h4 class="vm-h4">Steuer grob geschätzt</h4>
-      ${line('Einkünfte aus Vermietung (Miete − Kosten − Zinsen' + (r.afa ? ' − AfA' : '') + ')', r.vv)}
+      ${line('Einkünfte aus Vermietung (Kaltmiete − eigene Kosten − Zinsen' + (r.afa ? ' − AfA' : '') + ')', r.vv)}
       ${r.afa ? `<div class="ms-row"><span>davon Abschreibung (AfA) ${eur(o.afa)} im Jahr</span><b>${eur(-r.afa)}</b></div>` : ''}
       ${line(r.tax >= 0 ? `Steuer darauf (${pctTxt(r.rate)})` : `Steuerersparnis (${pctTxt(r.rate)})`, -r.tax)}
       ${line('Bleibt nach Steuern ungefähr', r.after, 'tot')}

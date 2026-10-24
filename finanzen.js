@@ -1273,8 +1273,9 @@
     return { saved: false, from: null, lists: { pin: pick(['in']), pout: pick(['out', 'save']), bin: [], bout: pick(['biz']) } };
   }
   // Einkünfte aus Vermietung für die Steuer, gerechnet wie in der Vermietungs-App (fmeta robj/rten/rcost): je Immobilie
-  // Warmmiete der aktuellen Mieter − alle Kosten (neuester Jahreswert je Kostenart) ÷ 12 − Zinsen der verknüpften
-  // Kredite − AfA ÷ 12. Steuer darauf mit dem Steuersatz aus der Vermietungs-App (vm-settings.taxRate, Standard 42 %);
+  // Kaltmiete der aktuellen Mieter − Kosten, die der Vermieter selbst trägt (alle Kosten, neuester Jahreswert je Kostenart,
+  // ÷ 12, minus der umlagefähige Anteil der Mieter nach Umlageschlüssel) − Zinsen der verknüpften Kredite − AfA ÷ 12.
+  // Die Nebenkosten-Vorauszahlung läuft durch (Guthaben/Nachzahlung des Mieters) und zählt nicht. Steuer darauf mit dem Steuersatz aus der Vermietungs-App (vm-settings.taxRate, Standard 42 %);
   // negativ = Steuerersparnis. null, solange keine Immobilie angelegt ist.
   function rentalMonth() {
     const objs = S.fmeta.filter(m => m.type === 'robj');
@@ -1284,18 +1285,29 @@
     let vv = 0;
     for (const o of objs) {
       const tens = S.fmeta.filter(m => m.type === 'rten' && m.obj === o.id && (m.start || '0000') <= iso && (!m.end || m.end >= iso));
-      const rent = tens.reduce((sum, t) => {
+      const cold = tens.reduce((sum, t) => {
         const st = (t.steps || []).slice().sort((a, b) => a.from.localeCompare(b.from));
         let cur = null; for (const x of st) if (x.from <= iso) cur = x;
         cur = cur || st[0];
-        return sum + (cur ? (cur.cold || 0) + (cur.nk || 0) : 0);
+        return sum + (cur ? cur.cold || 0 : 0);
       }, 0);
-      const by = {};
-      for (const c of S.fmeta.filter(m => m.type === 'rcost' && m.obj === o.id)) { const e = by[fold(c.name)] = by[fold(c.name)] || {}; e[c.year] = (e[c.year] || 0) + (c.amount || 0); }
-      const cost = Math.round(Object.values(by).reduce((sum, e) => sum + e[Math.max(...Object.keys(e).map(Number))], 0) / 12);
+      const by = {}, ul = {};
+      const pct = c => c.umlage === false ? 0 : c.pct == null ? 100 : +c.pct;
+      for (const c of S.fmeta.filter(m => m.type === 'rcost' && m.obj === o.id)) {
+        const k = fold(c.name), e = by[k] = by[k] || {}; e[c.year] = (e[c.year] || 0) + (c.amount || 0);
+        if (pct(c) > 0) { const u = ul[k] = ul[k] || {}; (u[c.year] = u[c.year] || { a: 0, key: c.key }).a += Math.round((c.amount || 0) * pct(c) / 100); }
+      }
+      const latest = e => e[Math.max(...Object.keys(e).map(Number))];
+      const cost = Math.round(Object.values(by).reduce((sum, e) => sum + latest(e), 0) / 12);
+      // Anteil der Mieter (Umlageschlüssel wie in der Vermietungs-App)
+      const share = (key, t) => {
+        const tot = key === 'area' ? +o.area || 0 : key === 'persons' ? +o.persons || 0 : 0, mine = key === 'area' ? +t.area || tot : key === 'persons' ? +t.persons || tot : 0;
+        return key === 'units' ? 1 / Math.max(1, +o.units || 1) : (key === 'area' || key === 'persons') && tot && mine ? Math.min(1, mine / tot) : 1;
+      };
+      const tenantShare = tens.reduce((sum, t) => sum + Math.round(Object.values(ul).reduce((s2, u) => { const x = latest(u); return s2 + Math.round(x.a * share(x.key, t)); }, 0) / 12), 0);
       const zins = (o.loans || []).map(id => loanEntries().find(l => l.id === id)).filter(Boolean)
         .reduce((sum, l) => { const r = loanAt(l, iso) || { bal: l.principal || 0 }; return sum + Math.min(l.payment || 0, Math.round((r.bal || 0) * (l.rate || 0) / 1200)); }, 0);
-      vv += rent - cost - zins - Math.round((o.afa || 0) / 12);
+      vv += cold - (cost - tenantShare) - zins - Math.round((o.afa || 0) / 12);
     }
     const st = S.fmeta.find(m => m.id === 'vm-settings') || {};
     const rate = st.taxRate == null || st.taxRate === '' ? 42 : +st.taxRate;
