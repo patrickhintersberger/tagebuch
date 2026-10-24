@@ -1,0 +1,656 @@
+// Vermietung als eigene App (vermietung.html, eigenes Symbol): gleiche Anmeldung, gleicher Speicher und gleiche Sync wie
+// die Finanzen-App. Je Immobilie Mieter mit Mietverlauf (Kaltmiete + Nebenkosten-Vorauszahlung ab Datum), Mieteingänge aus
+// den Bankbuchungen, umlagefähige Kosten je Jahr (auch aus Bankbuchungen) mit Umlageschlüssel, Prognose der Vorauszahlung
+// und die Nebenkostenabrechnung als Druckansicht (PDF über „Drucken“).
+// Daten in fmeta (alle Beträge in Cent, synchronisiert wie die übrigen Finanz-Einstellungen):
+//   {type: 'robj', name, addr, area (m² gesamt), units, persons}                       Immobilie
+//   {type: 'rten', obj, name, addr, persons, area, start, end, match, steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
+//   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, tx: [...], note, est}
+//   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days}               Absender der Abrechnung
+(function () {
+  if (window.TB_GESPERRT) return; // ohne Anmeldung startet nichts (sperre.js)
+  'use strict';
+  const S = window.TB_STORE, F = window.TB_FINANZEN;
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // Patrick will überall den genauen Betrag mit Cent sehen
+  const eur = c => ((c || 0) / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+  const de = c => c == null || c === '' ? '' : (c / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const num = v => (+v || 0).toLocaleString('de-DE', { maximumFractionDigits: 2 });
+  const pct = v => (v * 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' %';
+  const ms = n => `<span class="ms">${n}</span>`;
+  const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
+  const parseEuro = v => {
+    let t = String(v || '').replace(/[€\s]|EUR/gi, '');
+    if (!t) return null;
+    if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+    else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+    const n = Number(t);
+    return Number.isFinite(n) ? Math.round(n * 100) : null;
+  };
+  const parseNum = v => { const n = Number(String(v || '').replace(/\s/g, '').replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : null; };
+  const fold = s => String(s || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/\s+/g, ' ').trim();
+
+  // ---------- Datum ----------
+  const p2 = n => String(n).padStart(2, '0');
+  const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+  const THIS_YEAR = new Date().getFullYear();
+  const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+  const MONTHS_LONG = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const dayNum = iso => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5;
+  const fromDayNum = n => new Date(n * 864e5).toISOString().slice(0, 10);
+  const addDays = (iso, n) => fromDayNum(dayNum(iso) + n);
+  const fmt = iso => iso ? new Date(iso + 'T12:00').toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+  const yearDays = y => dayNum(`${y}-12-31`) - dayNum(`${y}-01-01`) + 1;
+
+  // ---------- Daten ----------
+  const objs = () => S.fmeta.filter(m => m.type === 'robj').sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  const obj = id => S.fmeta.find(m => m.type === 'robj' && m.id === id);
+  const tens = oid => S.fmeta.filter(m => m.type === 'rten' && (!oid || m.obj === oid)).sort((a, b) => (a.start || '').localeCompare(b.start || ''));
+  const ten = id => S.fmeta.find(m => m.type === 'rten' && m.id === id);
+  const costs = (oid, year) => S.fmeta.filter(m => m.type === 'rcost' && m.obj === oid && (year == null || m.year === year))
+    .sort((a, b) => (a.umlage === false) - (b.umlage === false) || (a.name || '').localeCompare(b.name || ''));
+  const settings = () => S.fmeta.find(m => m.id === 'vm-settings') || {};
+  const save = m => S.saveFmeta(m);
+
+  // ---------- Mietverlauf ----------
+  const steps = t => (t.steps || []).slice().sort((a, b) => a.from.localeCompare(b.from));
+  function stepAt(t, iso) { let cur = null; for (const s of steps(t)) if (s.from <= iso) cur = s; return cur; }
+  const isActive = (t, iso) => (t.start || '0000') <= iso && (!t.end || t.end >= iso);
+  function activeIn(t, y, m) {
+    const a = `${y}-${p2(m)}-01`, b = `${y}-${p2(m)}-${p2(lastDay(y, m))}`;
+    return (t.start || '0000') <= b && (!t.end || t.end >= a);
+  }
+  // Was im Monat gilt: Stand am 1. (bzw. am Einzugstag)
+  function rentIn(t, y, m) {
+    if (!activeIn(t, y, m)) return null;
+    const first = `${y}-${p2(m)}-01`;
+    return stepAt(t, t.start > first ? t.start : first) || steps(t)[0] || null;
+  }
+  const warm = s => s ? (s.cold || 0) + (s.nk || 0) : 0;
+  const current = o => tens(o.id).filter(t => isActive(t, todayISO()));
+  // Tage des Mietverhältnisses im Jahr (für Ein-/Auszug während des Jahres)
+  function daysIn(t, y) {
+    const a = Math.max(dayNum(`${y}-01-01`), dayNum(t.start || `${y}-01-01`));
+    const b = Math.min(dayNum(`${y}-12-31`), t.end ? dayNum(t.end) : Infinity);
+    return Math.max(0, b - a + 1);
+  }
+
+  // ---------- Umlageschlüssel ----------
+  const KEYS = { area: 'Wohnfläche', persons: 'Personen', units: 'Einheiten', direct: 'Direkt (100 %)' };
+  // Ohne Gesamtwert am Objekt gilt der Mieter als einziger (z. B. ganzes Haus an einen Mieter) → 100 %
+  function keyShare(key, t, o) {
+    if (key === 'area') { const tot = +o.area || 0, mine = +t.area || tot; return tot && mine ? Math.min(1, mine / tot) : 1; }
+    if (key === 'persons') { const tot = +o.persons || 0, mine = +t.persons || tot; return tot && mine ? Math.min(1, mine / tot) : 1; }
+    if (key === 'units') return 1 / Math.max(1, +o.units || 1);
+    return 1;
+  }
+  function keyText(key, t, o) {
+    if (key === 'area') { const tot = +o.area || 0, mine = +t.area || tot; return tot ? `Wohnfläche ${num(mine)} von ${num(tot)} m²` : 'Wohnfläche (ganzes Objekt)'; }
+    if (key === 'persons') { const tot = +o.persons || 0, mine = +t.persons || tot; return tot ? `Personen ${num(mine)} von ${num(tot)}` : 'Personen (ganzes Objekt)'; }
+    if (key === 'units') return `Einheiten 1 von ${Math.max(1, +o.units || 1)}`;
+    return 'direkt zugeordnet';
+  }
+
+  // ---------- Nebenkostenabrechnung ----------
+  function settle(t, y) {
+    const o = obj(t.obj) || {};
+    const d = daysIn(t, y), yd = yearDays(y), tf = d / yd;
+    const lines = costs(o.id, y).filter(c => c.umlage !== false).map(c => {
+      const ks = keyShare(c.key, t, o), share = ks * tf;
+      return { c, ks, tf, share, amt: Math.round((c.amount || 0) * share) };
+    });
+    const total = lines.reduce((s, l) => s + l.amt, 0);
+    const months = [];
+    for (let m = 1; m <= 12; m++) { const r = rentIn(t, y, m); if (r) months.push({ m, nk: r.nk || 0 }); }
+    const pre = months.reduce((s, x) => s + x.nk, 0);
+    const from = fromDayNum(Math.max(dayNum(`${y}-01-01`), dayNum(t.start || `${y}-01-01`)));
+    const to = fromDayNum(Math.min(dayNum(`${y}-12-31`), t.end ? dayNum(t.end) : Infinity));
+    const fc = forecast(t, y);
+    return { o, t, y, d, yd, tf, lines, total, months, pre, result: total - pre, from, to, fc };
+  }
+
+  // Prognose: je Kostenart der neueste erfasste Jahreswert (bis zum Jahr bis), auf 12 Monate verteilt, gegen die Vorauszahlung
+  function forecast(t, upto) {
+    const o = obj(t.obj) || {};
+    const by = {};
+    for (const c of costs(o.id).filter(c => c.umlage !== false && (!upto || c.year <= upto))) {
+      const k = fold(c.name);
+      const e = by[k] = by[k] || {};
+      (e[c.year] = e[c.year] || { name: c.name, year: c.year, amount: 0, key: c.key, est: true }).amount += c.amount || 0;
+      if (!c.est) e[c.year].est = false;
+    }
+    const items = Object.values(by).map(e => e[Math.max(...Object.keys(e).map(Number))]);
+    const yearly = items.reduce((s, x) => s + Math.round(x.amount * keyShare(x.key, t, o)), 0);
+    const monthly = Math.round(yearly / 12);
+    const s = stepAt(t, todayISO()) || steps(t).slice(-1)[0];
+    const nk = s ? s.nk || 0 : 0;
+    const suggest = Math.ceil(monthly / 100) * 100; // auf volle Euro aufrunden
+    const diff = nk - monthly;
+    const state = !items.length ? 'none' : Math.abs(diff) < 500 ? 'ok' : diff < 0 ? 'low' : 'high';
+    return { items, yearly, monthly, nk, suggest, diff, state };
+  }
+  function forecastHtml(t) {
+    const f = forecast(t);
+    if (f.state === 'none') return `<p class="vm-fc"><span class="ms">info</span> Noch keine Kosten erfasst – unter „Kosten“ eintragen, dann zeigt die App hier, ob die Vorauszahlung reicht.</p>`;
+    const head = `Kosten ${eur(f.yearly)} im Jahr = <b>${eur(f.monthly)}</b> im Monat · Vorauszahlung <b>${eur(f.nk)}</b>`;
+    if (f.state === 'ok') return `<p class="vm-fc ok">${ms('check_circle')} ${head} – passt.</p>`;
+    if (f.state === 'low') return `<p class="vm-fc low">${ms('warning')} ${head} – reicht nicht, im Jahr fehlen etwa ${eur(-f.diff * 12)}. Vorauszahlung auf <b>${eur(f.suggest)}</b> erhöhen.</p>`;
+    return `<p class="vm-fc high">${ms('trending_down')} ${head} – zu hoch, im Jahr etwa ${eur(f.diff * 12)} Guthaben. Du kannst auf <b>${eur(f.suggest)}</b> senken.</p>`;
+  }
+
+  // ---------- Bankbuchungen ----------
+  let bankCache = null, bankKey = '';
+  function bank() {
+    const k = S.finance.length + ':' + S.fmeta.length;
+    if (!bankCache || k !== bankKey) { bankCache = F.enriched().filter(t => t.kind !== 'summary'); bankKey = k; }
+    return bankCache;
+  }
+  const txText = x => `${x.payee || ''} ${x.text || ''}`.trim();
+  const txLabel = x => (x.payee || (x.text || '').split('\n')[0] || 'Buchung');
+  // Mieteingänge eines Mieters: Text der Überweisung enthält einen der Suchbegriffe (Komma getrennt), im Zeitraum des
+  // Mietverhältnisses (±45 Tage), oder von Hand zugeordnet; von Hand entfernte zählen nicht
+  function paysOf(t) {
+    const terms = (t.match || '').split(',').map(fold).filter(w => w.length >= 3);
+    const lo = t.start ? addDays(t.start, -45) : '0000', hi = t.end ? addDays(t.end, 45) : '9999';
+    const inc = new Set(t.tx || []), exc = new Set(t.notx || []);
+    return bank().filter(x => !exc.has(x.id) && (inc.has(x.id) || (x.amount > 0 && terms.length && x.date >= lo && x.date <= hi && terms.some(w => fold(txText(x)).includes(w)))))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  }
+  // Monat, für den eine Zahlung gilt: ab dem 20. überwiesen zählt sie für den nächsten Monat (Miete wird vorab gezahlt)
+  function payMonth(x) {
+    let y = +x.date.slice(0, 4), m = +x.date.slice(5, 7);
+    if (+x.date.slice(8, 10) >= 20) { m++; if (m > 12) { m = 1; y++; } }
+    return { y, m };
+  }
+  function payGrid(t, y) {
+    const rows = [];
+    const pays = paysOf(t);
+    const nowKey = todayISO().slice(0, 7);
+    let saldo = 0;
+    for (let m = 1; m <= 12; m++) {
+      const r = rentIn(t, y, m);
+      const ist = pays.filter(x => { const p = payMonth(x); return p.y === y && p.m === m; });
+      const istSum = ist.reduce((s, x) => s + x.amount, 0);
+      const soll = r ? warm(r) : 0;
+      const due = `${y}-${p2(m)}` <= nowKey;
+      if (due) saldo += istSum - soll;
+      rows.push({ m, r, soll, ist, istSum, due, saldo: due ? saldo : null });
+    }
+    return { rows, saldo };
+  }
+  const rentTx = () => bank().filter(x => x.amount > 0 && x.cat === 'Vermietung');
+  function unassigned(y) {
+    const used = new Set(tens().flatMap(t => paysOf(t).map(x => x.id)));
+    return rentTx().filter(x => x.date.startsWith(String(y)) && !used.has(x.id)).sort((a, b) => b.date.localeCompare(a.date));
+  }
+  // Zahler-Namen aus den Mieteingängen (Vorschläge für „Erkennen an“)
+  function payers() {
+    const seen = new Map();
+    for (const x of rentTx()) {
+      const n = (x.payee || x.text || '').replace(/^(SEPA-[A-Z-]+|ECHTZEITGUTSCHRIFT)\s+/i, '').split(/\s+/).slice(0, 3).join(' ');
+      if (n && !seen.has(fold(n))) seen.set(fold(n), n);
+    }
+    return [...seen.values()];
+  }
+
+  const COST_NAMES = ['Grundsteuer', 'Wasser / Abwasser', 'Müllabfuhr', 'Gebäudeversicherung', 'Haftpflichtversicherung', 'Schornsteinfeger', 'Allgemeinstrom',
+    'Heizung / Warmwasser', 'Wartung Heizung', 'Gartenpflege', 'Hausmeister', 'Winterdienst', 'Straßenreinigung', 'Hausgeld (umlagefähiger Anteil)', 'Rauchmelder-Wartung'];
+  const GUESS = [[/grundsteuer/, 'Grundsteuer'], [/schornstein|kaminkehr|kaminfeger/, 'Schornsteinfeger'], [/abwasser|kanal|wasser|stadtwerk/, 'Wasser / Abwasser'],
+    [/muell|abfall|entsorg/, 'Müllabfuhr'], [/wohngebaeude|gebaeudevers/, 'Gebäudeversicherung'], [/haftpflicht/, 'Haftpflichtversicherung'],
+    [/hausgeld|weg\b|verwaltung/, 'Hausgeld (umlagefähiger Anteil)'], [/heizoel|fernwaerme|erdgas|\bgas\b/, 'Heizung / Warmwasser'], [/wartung/, 'Wartung Heizung'],
+    [/rauchmelder/, 'Rauchmelder-Wartung'], [/garten/, 'Gartenpflege'], [/hausmeister/, 'Hausmeister'], [/winterdienst|schnee/, 'Winterdienst'], [/strom/, 'Allgemeinstrom'],
+    [/gemeinde|stadtkasse|stadt /, 'Grundsteuer'], [/versicherung|allianz|ergo|huk|provinzial|vkb|gothaer/, 'Gebäudeversicherung']];
+  const COST_CATS = ['Kredit + Hausgeld', 'Monatliche Zahlungen Haus', 'Haus (Sonderzahlungen etc)', 'Versicherungen'];
+  const guessName = x => { const h = fold(txText(x)); const g = GUESS.find(([re]) => re.test(h)); return g ? g[1] : ''; };
+  function costCandidates(y) {
+    const used = new Set(S.fmeta.filter(m => m.type === 'rcost').flatMap(c => c.tx || []));
+    const q = fold(ui.costQ);
+    return bank().filter(x => x.amount < 0 && x.date.startsWith(String(y)) && !used.has(x.id)
+      && (q ? fold(txText(x) + ' ' + (x.cat || '')).includes(q) : (COST_CATS.includes(x.cat) || guessName(x))))
+      .sort((a, b) => b.date.localeCompare(a.date)).slice(0, q ? 60 : 40);
+  }
+
+  // ---------- Zustand der Ansicht ----------
+  const PARTS = ['uebersicht', 'zahlungen', 'kosten', 'abrechnung'];
+  let part = PARTS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (PARTS.includes(lsGet('vm-part')) ? lsGet('vm-part') : 'uebersicht');
+  const ui = { obj: lsGet('vm-obj') || '', payYear: THIS_YEAR, costYear: THIS_YEAR - 1, setYear: THIS_YEAR - 1, form: null, costQ: '', print: null, printAdj: null, costEdit: null };
+  const curObj = () => { const all = objs(); return all.find(o => o.id === ui.obj) || all[0] || null; };
+
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  // ---------- Bausteine ----------
+  const objTabs = () => {
+    const all = objs(), o = curObj();
+    if (all.length < 2) return '';
+    return `<div class="chips vm-tabs">${all.map(x => `<button class="chip" data-vm="obj" data-id="${esc(x.id)}" aria-pressed="${o && x.id === o.id}">${ms('home')} ${esc(x.name)}</button>`).join('')}</div>`;
+  };
+  const yearChips = (years, cur, act) => `<div class="chips vm-years">${years.map(y => `<button class="chip" data-vm="${act}" data-y="${y}" aria-pressed="${y === cur}">${y}</button>`).join('')}</div>`;
+  const stepLine = s => `Kalt ${eur(s.cold)} + Nebenkosten ${eur(s.nk)} = <b>Warm ${eur(warm(s))}</b>`;
+
+  function objForm(o) {
+    const v = o || {};
+    return `<form class="set vm-form" data-vm-form="obj"${o ? ` data-id="${esc(o.id)}"` : ''}><h3>${o ? 'Immobilie ändern' : 'Neue Immobilie'}</h3>
+      <div class="vm-grid">
+        <label>Name<input name="name" required placeholder="z. B. Haus Hermann-Löns-Straße" value="${esc(v.name)}"></label>
+        <label>Anschrift<input name="addr" placeholder="Straße Nr., PLZ Ort" value="${esc(v.addr)}"></label>
+        <label>Wohnfläche gesamt (m²)<input name="area" inputmode="decimal" placeholder="nur bei mehreren Mietern nötig" value="${v.area ? esc(String(v.area).replace('.', ',')) : ''}"></label>
+        <label>Einheiten<input name="units" inputmode="numeric" placeholder="1" value="${esc(v.units || '')}"></label>
+        <label>Personen gesamt<input name="persons" inputmode="numeric" placeholder="nur bei mehreren Mietern nötig" value="${esc(v.persons || '')}"></label>
+      </div>
+      <p class="hint">Bei einem Mieter für das ganze Objekt reicht der Name – alle Kosten gehen dann zu 100 % an ihn.</p>
+      <div class="row-btns left"><button class="btn small">Speichern</button><button type="button" class="btn ghost small" data-vm="form-close">Abbrechen</button>${o ? `<button type="button" class="btn ghost small danger" data-vm="obj-del" data-id="${esc(o.id)}">Immobilie löschen</button>` : ''}</div></form>`;
+  }
+  function tenForm(t, oid) {
+    const v = t || {};
+    const first = t ? null : {};
+    return `<form class="set vm-form" data-vm-form="ten" data-obj="${esc(oid)}"${t ? ` data-id="${esc(t.id)}"` : ''}><h3>${t ? `Mieter „${esc(t.name)}“ ändern` : 'Neuer Mieter'}</h3>
+      <datalist id="vm-payers">${payers().map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="vm-grid">
+        <label>Name(n)<input name="name" required placeholder="Vor- und Nachname" value="${esc(v.name)}"></label>
+        <label>Anschrift für die Abrechnung<input name="addr" placeholder="leer = Anschrift der Immobilie" value="${esc(v.addr)}"></label>
+        <label>Einzug / Mietbeginn<input name="start" type="date" required value="${esc(v.start || '')}"></label>
+        <label>Auszug (leer = läuft)<input name="end" type="date" value="${esc(v.end || '')}"></label>
+        <label>Personen<input name="persons" inputmode="numeric" value="${esc(v.persons || '')}"></label>
+        <label>Wohnfläche (m²)<input name="area" inputmode="decimal" value="${v.area ? esc(String(v.area).replace('.', ',')) : ''}"></label>
+        <label class="wide">Mieteingang erkennen an (Name in der Überweisung, mehrere mit Komma)<input name="match" list="vm-payers" placeholder="z. B. Nachname" value="${esc(v.match)}"></label>
+        ${first ? `<label>Kaltmiete<input name="cold" inputmode="decimal" required placeholder="0,00"></label>
+        <label>Nebenkosten-Vorauszahlung<input name="nk" inputmode="decimal" required placeholder="0,00"></label>` : ''}
+      </div>
+      ${first ? '<p class="hint">Mieterhöhungen trägst du danach mit „Miete ändern“ ab dem Datum ein – so bleibt der Verlauf erhalten.</p>' : ''}
+      <div class="row-btns left"><button class="btn small">Speichern</button><button type="button" class="btn ghost small" data-vm="form-close">Abbrechen</button>${t ? `<button type="button" class="btn ghost small danger" data-vm="ten-del" data-id="${esc(t.id)}">Mieter löschen</button>` : ''}</div></form>`;
+  }
+  function stepForm(t) {
+    const s = stepAt(t, todayISO()) || steps(t).slice(-1)[0] || {};
+    const d = new Date(); const next = `${d.getMonth() === 11 ? d.getFullYear() + 1 : d.getFullYear()}-${p2(d.getMonth() === 11 ? 1 : d.getMonth() + 2)}-01`;
+    return `<form class="set vm-form" data-vm-form="step" data-id="${esc(t.id)}"><h3>Miete ändern für ${esc(t.name)}</h3>
+      <p class="hint">Neue Kaltmiete bzw. neue Vorauszahlung ab einem Datum (Mieterhöhung, Anpassung nach der Abrechnung). Bis dahin gilt die alte Miete.</p>
+      <div class="vm-grid">
+        <label>Gilt ab<input name="from" type="date" required value="${next}"></label>
+        <label>Kaltmiete<input name="cold" inputmode="decimal" required value="${de(s.cold)}"></label>
+        <label>Nebenkosten-Vorauszahlung<input name="nk" inputmode="decimal" required value="${de(s.nk)}"></label>
+      </div>
+      <div class="row-btns left"><button class="btn small">Speichern</button><button type="button" class="btn ghost small" data-vm="form-close">Abbrechen</button></div></form>`;
+  }
+
+  // ---------- Übersicht ----------
+  function overview() {
+    const all = objs();
+    const iso = todayISO(), y = +iso.slice(0, 4), m = +iso.slice(5, 7);
+    const now = all.flatMap(o => current(o).map(t => ({ o, t, s: stepAt(t, iso) || steps(t)[0] })));
+    const sum = k => now.reduce((s, x) => s + (x.s ? (k === 'warm' ? warm(x.s) : x.s[k] || 0) : 0), 0);
+    const saldo = now.reduce((s, x) => s + payGrid(x.t, y).saldo, 0);
+    const f = ui.form || {};
+    const kpis = all.length ? `<section class="fin-kpis vm-kpis">
+        <div><span>Warmmiete im Monat</span><b>${eur(sum('warm'))}</b><small>alle Mieter zusammen</small></div>
+        <div><span>Davon Kaltmiete</span><b class="ok">${eur(sum('cold'))}</b><small>deine Mieteinnahme</small></div>
+        <div><span>Davon Nebenkosten</span><b>${eur(sum('nk'))}</b><small>Vorauszahlungen</small></div>
+        <div><span>Mietkonto ${y}</span><b class="${saldo < 0 ? 'bad' : 'ok'}">${eur(saldo)}</b><small>${saldo < 0 ? 'Rückstand bis heute' : 'alles bezahlt bis heute'}</small></div>
+      </section>` : '';
+    const objHtml = o => {
+      if (f.kind === 'obj' && f.id === o.id) return objForm(o);
+      const cur = current(o), old = tens(o.id).filter(t => !cur.includes(t));
+      const tenHtml = t => {
+        if (f.kind === 'ten' && f.id === t.id) return tenForm(t, o.id);
+        const s = stepAt(t, iso) || steps(t)[0];
+        const st = steps(t);
+        const pg = payGrid(t, y), thisM = pg.rows[m - 1];
+        const paid = thisM.istSum >= thisM.soll && thisM.soll > 0;
+        return `<div class="vm-ten">
+          <div class="vm-ten-head"><div><b>${esc(t.name)}</b><small>seit ${fmt(t.start)}${t.persons ? ` · ${t.persons} Pers.` : ''}${t.area ? ` · ${num(t.area)} m²` : ''}${t.end ? ` · Auszug ${fmt(t.end)}` : ''}</small></div>
+            <span class="vm-paid ${paid ? 'ok' : 'miss'}">${ms(paid ? 'check_circle' : 'schedule')} Miete ${MONTHS_LONG[m - 1]} ${paid ? 'eingegangen' : thisM.istSum ? `teilweise (${eur(thisM.istSum)})` : 'noch offen'}</span></div>
+          ${s ? `<div class="vm-rent"><div><span>Kaltmiete</span><b>${eur(s.cold)}</b></div><div><span>Nebenkosten</span><b>${eur(s.nk)}</b></div><div><span>Warmmiete</span><b>${eur(warm(s))}</b></div><div><span>gilt seit</span><b>${fmt(s.from)}</b></div></div>` : '<p class="hint">Noch keine Miete eingetragen.</p>'}
+          ${forecastHtml(t)}
+          ${st.length > 1 ? `<details class="vm-hist"><summary>Mietverlauf (${st.length})</summary>${st.slice().reverse().map((x, i) => `<div class="ms-row"><span>ab ${fmt(x.from)}</span><span>${stepLine(x)}</span><button class="icon-btn" data-vm="step-del" data-id="${esc(t.id)}" data-from="${esc(x.from)}" aria-label="Eintrag löschen" title="Eintrag löschen"${st.length === 1 ? ' hidden' : ''}>${ms('close')}</button></div>`).join('')}</details>` : ''}
+          ${f.kind === 'step' && f.id === t.id ? stepForm(t) : ''}
+          <div class="row-btns left">
+            <button class="btn small" data-vm="print" data-id="${esc(t.id)}" data-y="${y - 1}">${ms('description')} Abrechnung ${y - 1}</button>
+            <button class="chip" data-vm="step-new" data-id="${esc(t.id)}">${ms('trending_up')} Miete ändern</button>
+            <button class="chip" data-vm="ten-edit" data-id="${esc(t.id)}">${ms('edit')} Mieter</button>
+            <button class="chip" data-vm="go-pay" data-id="${esc(o.id)}">${ms('payments')} Zahlungen</button>
+          </div></div>`;
+      };
+      return `<section class="set vm-obj">
+        <header class="vm-obj-head"><div><h3>${ms('home')} ${esc(o.name)}</h3>${o.addr ? `<small>${esc(o.addr)}</small>` : ''}</div><button class="chip" data-vm="obj-edit" data-id="${esc(o.id)}">${ms('edit')} Ändern</button></header>
+        ${cur.map(tenHtml).join('') || '<p class="hint">Gerade kein Mieter eingetragen.</p>'}
+        ${old.length ? `<details class="vm-hist"><summary>Frühere Mieter (${old.length})</summary>${old.map(tenHtml).join('')}</details>` : ''}
+        ${f.kind === 'ten' && !f.id && f.obj === o.id ? tenForm(null, o.id) : `<div class="row-btns left"><button class="chip" data-vm="ten-new" data-id="${esc(o.id)}">${ms('person_add')} Mieter anlegen</button></div>`}
+      </section>`;
+    };
+    return `${kpis}
+      ${all.length ? '' : `<section class="set"><h3>Los geht's</h3><p class="hint">Lege zuerst deine Immobilien an (z. B. „Haus Hermann-Löns-Straße“ und „Wohnung“), dann je einen Mieter mit Kaltmiete und Nebenkosten-Vorauszahlung. Die Mieteingänge findet die App danach selbst in deinen Bankbuchungen.</p></section>`}
+      ${all.map(objHtml).join('')}
+      ${f.kind === 'obj' && !f.id ? objForm(null) : `<div class="row-btns left"><button class="btn small" data-vm="obj-new">${ms('add')} Immobilie anlegen</button></div>`}`;
+  }
+
+  // ---------- Zahlungen ----------
+  function payments() {
+    const o = curObj();
+    if (!o) return '<p class="hint">Zuerst unter „Übersicht“ eine Immobilie anlegen.</p>';
+    const y = ui.payYear;
+    const years = [...new Set([THIS_YEAR, THIS_YEAR - 1, ...tens(o.id).map(t => +(t.start || '').slice(0, 4)).filter(Boolean)])].filter(x => x <= THIS_YEAR).sort((a, b) => b - a);
+    const list = tens(o.id).filter(t => daysIn(t, y) > 0);
+    const allTens = tens();
+    const un = unassigned(y);
+    return `${objTabs()}${yearChips(years, y, 'pay-year')}
+      ${list.map(t => {
+        const g = payGrid(t, y);
+        const pays = paysOf(t).filter(x => payMonth(x).y === y);
+        return `<section class="set"><h3>${esc(t.name)} <small class="vm-sub">${esc(o.name)}</small></h3>
+          <p class="vm-saldo ${g.saldo < 0 ? 'neg' : 'pos'}">Mietkonto ${y} bis heute: <b>${eur(g.saldo)}</b> ${g.saldo < 0 ? '(Rückstand)' : g.saldo > 0 ? '(mehr gezahlt)' : '(genau bezahlt)'}</p>
+          <div class="ct-table fin-table vm-table"><table><thead><tr><th>Monat</th><th>Kalt</th><th>Nebenkosten</th><th>Soll (warm)</th><th>Eingegangen</th><th>Differenz</th><th>Saldo</th></tr></thead><tbody>
+          ${g.rows.map(r => `<tr${r.r ? '' : ' class="vm-off"'}><th>${MONTHS_LONG[r.m - 1]}</th><td>${r.r ? eur(r.r.cold) : '–'}</td><td>${r.r ? eur(r.r.nk) : '–'}</td><td>${r.r ? eur(r.soll) : '–'}</td>
+            <td>${r.istSum ? eur(r.istSum) : r.due && r.soll ? '<span class="neg">fehlt</span>' : '–'}</td><td class="${r.istSum - r.soll < 0 ? 'neg' : r.istSum - r.soll > 0 ? 'pos' : ''}">${r.due || r.istSum ? eur(r.istSum - r.soll) : ''}</td><td>${r.saldo != null ? eur(r.saldo) : ''}</td></tr>`).join('')}
+          </tbody><tfoot><tr class="tot"><th>Summe</th><td>${eur(g.rows.reduce((s, r) => s + (r.r ? r.r.cold : 0), 0))}</td><td>${eur(g.rows.reduce((s, r) => s + (r.r ? r.r.nk : 0), 0))}</td><td>${eur(g.rows.reduce((s, r) => s + r.soll, 0))}</td><td>${eur(g.rows.reduce((s, r) => s + r.istSum, 0))}</td><td></td><td>${eur(g.saldo)}</td></tr></tfoot></table></div>
+          <details><summary>Zugeordnete Buchungen (${pays.length})</summary>
+            ${pays.length ? pays.slice().reverse().map(x => `<div class="ms-row"><span>${fmt(x.date)} · ${esc(txLabel(x))}<small>für ${MONTHS[payMonth(x).m - 1]}</small></span><b>${eur(x.amount)}</b><button class="icon-btn" data-vm="pay-off" data-id="${esc(t.id)}" data-tx="${esc(x.id)}" title="Gehört nicht zu diesem Mieter" aria-label="Zuordnung entfernen">${ms('close')}</button></div>`).join('') : `<p class="hint">Keine Buchung gefunden. ${t.match ? `Gesucht wird nach „${esc(t.match)}“.` : 'Beim Mieter unter „Mieteingang erkennen an“ den Namen aus der Überweisung eintragen.'}</p>`}
+            <p class="hint">Eine Überweisung ab dem 20. zählt für den Folgemonat (Miete wird vorab gezahlt).</p>
+          </details></section>`;
+      }).join('') || `<p class="hint">In ${y} gab es für ${esc(o.name)} keinen Mieter.</p>`}
+      ${un.length ? `<section class="set"><h3>Mieteingänge ohne Mieter (${y})</h3><p class="hint">Buchungen der Kategorie „Vermietung“, die keinem Mieter zugeordnet sind. Hier zuordnen – oder beim Mieter den Namen unter „Mieteingang erkennen an“ eintragen.</p>
+        ${un.map(x => `<div class="ms-row vm-assign"><span>${fmt(x.date)} · ${esc(txLabel(x))}</span><b>${eur(x.amount)}</b>
+          <select data-tx="${esc(x.id)}" aria-label="Mieter wählen"><option value="">Mieter wählen…</option>${allTens.map(t => `<option value="${esc(t.id)}">${esc(t.name)} (${esc((obj(t.obj) || {}).name || '')})</option>`).join('')}</select>
+          <button class="chip" data-vm="pay-on" data-tx="${esc(x.id)}">Zuordnen</button></div>`).join('')}</section>` : ''}`;
+  }
+
+  // ---------- Kosten ----------
+  function costView() {
+    const o = curObj();
+    if (!o) return '<p class="hint">Zuerst unter „Übersicht“ eine Immobilie anlegen.</p>';
+    const y = ui.costYear;
+    const years = [...new Set([THIS_YEAR + 1, THIS_YEAR, THIS_YEAR - 1, THIS_YEAR - 2, ...costs(o.id).map(c => c.year)])].sort((a, b) => b - a);
+    const list = costs(o.id, y);
+    const ul = list.filter(c => c.umlage !== false), nul = list.filter(c => c.umlage === false);
+    const tot = l => l.reduce((s, c) => s + (c.amount || 0), 0);
+    const prev = costs(o.id, y - 1);
+    const ed = ui.costEdit ? list.find(c => c.id === ui.costEdit) : null;
+    const v = ed || { key: 'direct', per: 'year', umlage: true };
+    const raw = ed ? (ed.raw != null ? ed.raw : ed.amount) : null;
+    const cand = costCandidates(y);
+    const row = c => `<tr${c.umlage === false ? ' class="vm-off"' : ''}><th>${esc(c.name)}${c.est ? ' <small>Schätzung</small>' : ''}${c.note ? `<small>${esc(c.note)}</small>` : ''}</th><td>${eur(c.amount)}</td><td>${eur(Math.round((c.amount || 0) / 12))}</td><td>${esc(KEYS[c.key] || KEYS.direct)}</td><td>${(c.tx || []).length ? `${ms('link')} ${(c.tx || []).length}` : 'von Hand'}</td>
+      <td class="vm-act"><button class="icon-btn" data-vm="cost-edit" data-id="${esc(c.id)}" aria-label="Ändern">${ms('edit')}</button><button class="icon-btn" data-vm="cost-del" data-id="${esc(c.id)}" aria-label="Löschen">${ms('delete')}</button></td></tr>`;
+    return `${objTabs()}${yearChips(years, y, 'cost-year')}
+      <section class="fin-kpis vm-kpis">
+        <div><span>Umlagefähige Kosten ${y}</span><b>${eur(tot(ul))}</b><small>gehen in die Abrechnung</small></div>
+        <div><span>Pro Monat</span><b>${eur(Math.round(tot(ul) / 12))}</b><small>auf 12 Monate verteilt</small></div>
+        <div><span>Nicht umlagefähig</span><b>${eur(tot(nul))}</b><small>trägst du selbst</small></div>
+      </section>
+      ${current(o).map(t => `<section class="set vm-fc-box"><h3>Reicht die Vorauszahlung von ${esc(t.name)}?</h3>${forecastHtml(t)}<p class="hint">Gerechnet mit dem neuesten Wert jeder Kostenart (auch aus Vorjahren, falls für ${THIS_YEAR} noch nichts da ist), dem Umlageschlüssel und geteilt durch 12.</p></section>`).join('')}
+      <section class="set"><h3>Kosten ${y} – ${esc(o.name)}</h3>
+        ${list.length ? `<div class="ct-table fin-table vm-table"><table><thead><tr><th>Kostenart</th><th>Im Jahr</th><th>Pro Monat</th><th>Schlüssel</th><th>Quelle</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody>
+          <tfoot><tr class="tot"><th>Umlagefähig gesamt</th><td>${eur(tot(ul))}</td><td>${eur(Math.round(tot(ul) / 12))}</td><td colspan="3"></td></tr></tfoot></table></div>`
+          : `<p class="hint">Für ${y} noch keine Kosten.${prev.length ? '' : ' Unten eintragen oder aus Bankbuchungen übernehmen.'}</p>`}
+        ${prev.length && !list.length ? `<div class="row-btns left"><button class="chip" data-vm="cost-copy">${ms('content_copy')} ${prev.length} Kostenarten aus ${y - 1} als Schätzung übernehmen</button></div>` : ''}
+      </section>
+      <section class="set" id="vm-cost-form"><h3>${ed ? `„${esc(ed.name)}“ ändern` : 'Kosten eintragen'}</h3>
+        <p class="hint">Z. B. Schornsteinfeger 120,00 € im Jahr – die App rechnet es auf den Monat um. Mehrere Rechnungen derselben Art (z. B. Wasser je Quartal) einfach unter dem gleichen Namen eintragen, sie werden zusammengezählt.</p>
+        <datalist id="vm-cost-names">${COST_NAMES.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+        <form class="vm-grid" data-vm-form="cost"${ed ? ` data-id="${esc(ed.id)}"` : ''}>
+          <label>Kostenart<input name="name" list="vm-cost-names" required value="${esc(v.name)}" placeholder="z. B. Grundsteuer"></label>
+          <label>Betrag<input name="amount" inputmode="decimal" required value="${raw != null ? de(raw) : ''}" placeholder="0,00"></label>
+          <label>Betrag gilt<select name="per">${[['year', 'für das ganze Jahr'], ['quarter', 'pro Quartal (×4)'], ['month', 'pro Monat (×12)']].map(([k, l]) => `<option value="${k}"${(v.per || 'year') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label>Umlageschlüssel<select name="key">${Object.entries(KEYS).map(([k, l]) => `<option value="${k}"${(v.key || 'direct') === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label>Notiz<input name="note" value="${esc(v.note)}" placeholder="optional, z. B. Rechnung vom …"></label>
+          <label class="vm-check"><input type="checkbox" name="umlage"${v.umlage !== false ? ' checked' : ''}> umlagefähig (geht in die Abrechnung)</label>
+          <div class="row-btns left wide"><button class="btn small">${ed ? 'Speichern' : 'Hinzufügen'}</button>${ed ? '<button type="button" class="btn ghost small" data-vm="cost-cancel">Abbrechen</button>' : ''}</div>
+        </form></section>
+      <section class="set"><h3>Aus Bankbuchungen ${y} übernehmen</h3>
+        <p class="hint">Vorschläge: Abbuchungen, die nach Grundsteuer, Wasser, Müll, Versicherung, Hausgeld, Schornsteinfeger usw. aussehen. Andere findest du über die Suche.</p>
+        <form class="vm-search" data-vm-form="cost-q"><input name="q" type="search" placeholder="Buchung suchen, z. B. Gemeinde" value="${esc(ui.costQ)}"><button class="btn ghost small">Suchen</button></form>
+        ${cand.map(x => { const g = guessName(x); return `<div class="ms-row vm-assign"><span>${fmt(x.date)} · ${esc(txLabel(x))}<small>${esc(x.cat || '')}</small></span><b class="neg">${eur(x.amount)}</b>
+          <select data-tx="${esc(x.id)}" aria-label="Kostenart wählen"><option value="new:${esc(g || 'Sonstige Betriebskosten')}">Neu: ${esc(g || 'Sonstige Betriebskosten')}</option>${list.map(c => `<option value="${esc(c.id)}"${g && fold(c.name) === fold(g) ? ' selected' : ''}>zu „${esc(c.name)}“ addieren</option>`).join('')}</select>
+          <button class="chip" data-vm="cost-take" data-tx="${esc(x.id)}">Übernehmen</button></div>`; }).join('') || '<p class="hint">Keine passenden Buchungen gefunden.</p>'}
+      </section>`;
+  }
+
+  // ---------- Abrechnung ----------
+  function settleView() {
+    const y = ui.setYear;
+    const years = [...new Set([THIS_YEAR, THIS_YEAR - 1, THIS_YEAR - 2, ...S.fmeta.filter(m => m.type === 'rcost').map(c => c.year)])].filter(x => x <= THIS_YEAR).sort((a, b) => b - a);
+    const st = settings();
+    const cards = objs().map(o => {
+      const list = tens(o.id).filter(t => daysIn(t, y) > 0);
+      return `<section class="set"><h3>${ms('home')} ${esc(o.name)}</h3>
+        ${list.map(t => { const r = settle(t, y);
+          return `<div class="vm-settle">
+            <div><b>${esc(t.name)}</b><small>${fmt(r.from)} – ${fmt(r.to)} · ${r.lines.length} Kostenarten</small></div>
+            <div class="vm-settle-nums"><span>Kosten <b>${eur(r.total)}</b></span><span>Vorauszahlungen <b>${eur(r.pre)}</b></span>
+            <span class="${r.result > 0 ? 'neg' : 'pos'}">${r.result > 0 ? 'Nachzahlung' : 'Guthaben'} <b>${eur(Math.abs(r.result))}</b></span></div>
+            <button class="btn small" data-vm="print" data-id="${esc(t.id)}" data-y="${y}">${ms('print')} Abrechnung öffnen</button></div>`; }).join('') || `<p class="hint">In ${y} kein Mieter.</p>`}
+        ${costs(o.id, y).length ? '' : `<p class="hint">${ms('warning')} Für ${y} sind noch keine Kosten erfasst – unter „Kosten“ eintragen.</p>`}
+      </section>`;
+    }).join('');
+    return `${yearChips(years, y, 'set-year')}
+      ${cards || '<p class="hint">Zuerst unter „Übersicht“ eine Immobilie mit Mieter anlegen.</p>'}
+      <section class="set"><h3>Absender auf der Abrechnung</h3>
+        <form class="vm-grid" data-vm-form="settings">
+          <label>Vermieter (Name)<input name="landlord" value="${esc(st.landlord)}" placeholder="Vor- und Nachname"></label>
+          <label>Anschrift<input name="laddr" value="${esc(st.laddr)}" placeholder="Straße Nr., PLZ Ort"></label>
+          <label>Ort für das Datum<input name="place" value="${esc(st.place)}" placeholder="z. B. Mering"></label>
+          <label>IBAN für Nachzahlungen<input name="iban" value="${esc(st.iban)}" placeholder="DE…"></label>
+          <label>Zahlungsfrist (Tage)<input name="days" inputmode="numeric" value="${esc(st.days || 30)}"></label>
+          <div class="row-btns left wide"><button class="btn small">Speichern</button></div>
+        </form></section>`;
+  }
+
+  function printView() {
+    const t = ten(ui.print.id);
+    if (!t) { ui.print = null; return ''; }
+    const r = settle(t, ui.print.y), o = r.o, st = settings();
+    const adj = ui.printAdj != null ? ui.printAdj : r.fc.state === 'low' || r.fc.state === 'high';
+    const today = todayISO(), due = addDays(today, +(st.days || 30));
+    const nd = new Date(); nd.setDate(1); nd.setMonth(nd.getMonth() + 2);
+    const nextFrom = `${nd.getFullYear()}-${p2(nd.getMonth() + 1)}-01`;
+    const cur = stepAt(t, today) || steps(t).slice(-1)[0] || {};
+    const toAddr = (t.addr || o.addr || '').split(/\s*,\s*|\n/).filter(Boolean);
+    const shareTxt = l => `${l.ks < 1 ? pct(l.ks) : '100 %'}${l.tf < 1 ? ` × ${r.d}/${r.yd} Tage` : ''}`;
+    return `<div class="vm-print-bar">
+        <button class="btn ghost small" data-vm="print-close">${ms('arrow_back')} Zurück</button>
+        <label class="vm-check"><input type="checkbox" data-vm="print-adj"${adj ? ' checked' : ''}> Neue Vorauszahlung vorschlagen</label>
+        <button class="btn small" data-vm="print-go">${ms('print')} Drucken / als PDF sichern</button></div>
+      <article class="vm-letter">
+        <p class="vm-from">${esc([st.landlord, st.laddr].filter(Boolean).join(' · ') || 'Absender unter „Abrechnung“ eintragen')}</p>
+        <p class="vm-to">${esc(t.name)}${toAddr.map(l => `<br>${esc(l)}`).join('')}</p>
+        <p class="vm-date">${esc(st.place ? st.place + ', ' : '')}${fmt(today)}</p>
+        <h2>Nebenkostenabrechnung ${r.y}</h2>
+        <p>Mietobjekt: ${esc(o.name)}${o.addr ? `, ${esc(o.addr)}` : ''}<br>Abrechnungszeitraum: ${fmt(r.from)} bis ${fmt(r.to)} (${r.d} Tage)</p>
+        <p>Guten Tag ${esc(t.name)},<br>hiermit erhalten Sie die Abrechnung der Betriebskosten für ${r.y}.</p>
+        <table class="vm-ltable"><thead><tr><th>Kostenart</th><th>Gesamtkosten</th><th>Umlageschlüssel</th><th>Ihr Anteil</th><th>Betrag</th></tr></thead><tbody>
+          ${r.lines.map(l => `<tr><td>${esc(l.c.name)}</td><td>${eur(l.c.amount)}</td><td>${esc(keyText(l.c.key, t, o))}</td><td>${shareTxt(l)}</td><td>${eur(l.amt)}</td></tr>`).join('') || '<tr><td colspan="5">Keine umlagefähigen Kosten erfasst.</td></tr>'}
+        </tbody><tfoot>
+          <tr><td colspan="4">Ihre Betriebskosten ${r.y}</td><td>${eur(r.total)}</td></tr>
+          <tr><td colspan="4">abzüglich Ihrer Vorauszahlungen (${r.months.length} Monate${new Set(r.months.map(x => x.nk)).size === 1 && r.months.length ? ` × ${eur(r.months[0].nk)}` : ''})</td><td>− ${eur(r.pre)}</td></tr>
+          <tr class="vm-res"><td colspan="4">${r.result > 0 ? 'Nachzahlung' : 'Guthaben'}</td><td>${eur(Math.abs(r.result))}</td></tr>
+        </tfoot></table>
+        ${r.result > 0 ? `<p>Bitte überweisen Sie die Nachzahlung von <b>${eur(r.result)}</b> bis zum ${fmt(due)}${st.iban ? ` auf das Konto IBAN ${esc(st.iban)}` : ''}${st.landlord ? ` (Kontoinhaber ${esc(st.landlord)})` : ''}.</p>`
+          : r.result < 0 ? `<p>Ihr Guthaben von <b>${eur(-r.result)}</b> überweise ich Ihnen in den nächsten Tagen auf Ihr Konto.</p>` : '<p>Ihre Vorauszahlungen decken die Kosten genau.</p>'}
+        ${adj && r.fc.suggest !== cur.nk ? `<p>Damit die Vorauszahlungen künftig zu den Kosten passen, beträgt Ihre monatliche Nebenkosten-Vorauszahlung ab dem ${fmt(nextFrom)} <b>${eur(r.fc.suggest)}</b> (bisher ${eur(cur.nk)}). Ihre Warmmiete beträgt dann ${eur((cur.cold || 0) + r.fc.suggest)}.</p>` : ''}
+        <p>Die Belege können Sie nach Absprache gerne bei mir einsehen. Bei Fragen melden Sie sich einfach.</p>
+        <p>Mit freundlichen Grüßen<br><br>${esc(st.landlord || '')}</p>
+      </article>
+      ${adj && r.fc.suggest !== cur.nk ? `<div class="vm-print-bar vm-after"><p class="hint">Die neue Vorauszahlung steht nur im Brief. In der App übernehmen, damit Soll und Prognose stimmen:</p><button class="btn ghost small" data-vm="print-apply" data-from="${nextFrom}" data-nk="${r.fc.suggest}">${ms('check')} ${eur(r.fc.suggest)} ab ${fmt(nextFrom)} eintragen</button></div>` : ''}`;
+  }
+
+  // ---------- Rahmen ----------
+  const TITLES = {
+    uebersicht: ['Vermietung', 'Was gerade gilt: Kaltmiete, Nebenkosten, Warmmiete je Mieter'],
+    zahlungen: ['Zahlungen', 'Mieteingänge aus deinen Bankbuchungen, Monat für Monat'],
+    kosten: ['Kosten', 'Umlagefähige Nebenkosten je Jahr und ob die Vorauszahlung reicht'],
+    abrechnung: ['Abrechnung', 'Nebenkostenabrechnung je Mieter und Jahr – zum Drucken oder als PDF'],
+  };
+  function render() {
+    document.querySelectorAll('#nav [data-part]').forEach(b => b.setAttribute('aria-current', b.dataset.part === part ? 'page' : 'false'));
+    const btn = $('#sync-btn'); btn.dataset.status = S.status; btn.title = S.statusText || '';
+    const main = $('#main');
+    document.body.classList.toggle('vm-printing', !!ui.print);
+    if (ui.print) { main.innerHTML = `<div class="page vm-page">${printView()}</div>`; return; }
+    // Eingaben in offenen Formularen beim Neuzeichnen (z. B. nach dem Abgleich) nicht verlieren
+    const keep = {}, fkey = f => f.dataset.vmForm + ':' + (f.dataset.id || f.dataset.obj || '');
+    let focus = null;
+    if (!skipKeep) main.querySelectorAll('[data-vm-form]').forEach(f => [...f.elements].forEach(el => {
+      if (!el.name) return;
+      keep[fkey(f) + ':' + el.name] = el.type === 'checkbox' ? el.checked : el.value;
+      if (el === document.activeElement) focus = fkey(f) + ':' + el.name;
+    }));
+    const [h, sub] = TITLES[part];
+    const top = main.scrollTop;
+    main.innerHTML = `<div class="page vm-page"><header class="page-head"><div><h1>${h}</h1><p>${sub}</p></div></header>
+      ${part === 'uebersicht' ? overview() : part === 'zahlungen' ? payments() : part === 'kosten' ? costView() : settleView()}</div>`;
+    main.querySelectorAll('[data-vm-form]').forEach(f => [...f.elements].forEach(el => {
+      const k = fkey(f) + ':' + el.name;
+      if (!el.name || !(k in keep)) return;
+      if (el.type === 'checkbox') el.checked = keep[k]; else el.value = keep[k];
+      if (k === focus) el.focus();
+    }));
+    main.scrollTop = top;
+  }
+
+  function go(p) {
+    part = p; lsSet('vm-part', p); ui.form = null; ui.print = null;
+    if (location.hash !== '#' + p) history.replaceState(null, '', '#' + p);
+    $('#main').scrollTop = 0;
+    render();
+  }
+  const rerender = () => { const f = document.activeElement; if (f && f.blur && f.closest && f.closest('#main')) f.blur(); render(); };
+
+  // ---------- Aktionen ----------
+  function addTx(t, txId) {
+    save({ ...t, tx: [...new Set([...(t.tx || []), txId])], notx: (t.notx || []).filter(x => x !== txId) });
+  }
+  document.addEventListener('click', ev => {
+    const nav = ev.target.closest('#nav [data-part]');
+    if (nav) { go(nav.dataset.part); return; }
+    const b = ev.target.closest('[data-act], [data-vm]');
+    if (!b) return;
+    if (b.dataset.act === 'sync') {
+      b.dataset.status = 'syncing';
+      Promise.all([S.sync(), F.pull()]).then(() => { render(); toast(S.statusText || 'Abgeglichen'); });
+      return;
+    }
+    const a = b.dataset.vm, id = b.dataset.id;
+    if (!a || b.tagName === 'INPUT') return;
+    if (a === 'obj') { ui.obj = id; lsSet('vm-obj', id); rerender(); }
+    else if (a === 'pay-year') { ui.payYear = +b.dataset.y; rerender(); }
+    else if (a === 'cost-year') { ui.costYear = +b.dataset.y; ui.costEdit = null; rerender(); }
+    else if (a === 'set-year') { ui.setYear = +b.dataset.y; rerender(); }
+    else if (a === 'obj-new') { ui.form = { kind: 'obj' }; rerender(); }
+    else if (a === 'obj-edit') { ui.form = { kind: 'obj', id }; rerender(); }
+    else if (a === 'ten-new') { ui.form = { kind: 'ten', obj: id }; rerender(); }
+    else if (a === 'ten-edit') { ui.form = { kind: 'ten', id }; rerender(); }
+    else if (a === 'step-new') { ui.form = { kind: 'step', id }; rerender(); }
+    else if (a === 'form-close') { ui.form = null; rerender(); }
+    else if (a === 'obj-del') {
+      if (tens(id).length || costs(id).length) { toast('Erst Mieter und Kosten dieser Immobilie löschen.'); return; }
+      if (confirm('Immobilie wirklich löschen?')) { S.deleteFmeta(id); ui.form = null; }
+    } else if (a === 'ten-del') {
+      if (confirm('Mieter mit Mietverlauf wirklich löschen? (Beim Auszug besser nur das Auszugsdatum eintragen.)')) { S.deleteFmeta(id); ui.form = null; }
+    } else if (a === 'step-del') {
+      const t = ten(id); if (!t || (t.steps || []).length < 2) return;
+      if (confirm(`Mietstand ab ${fmt(b.dataset.from)} löschen?`)) save({ ...t, steps: t.steps.filter(s => s.from !== b.dataset.from) });
+    } else if (a === 'go-pay') { ui.obj = id; lsSet('vm-obj', id); go('zahlungen'); }
+    else if (a === 'pay-off') { const t = ten(id); save({ ...t, tx: (t.tx || []).filter(x => x !== b.dataset.tx), notx: [...new Set([...(t.notx || []), b.dataset.tx])] }); toast('Zuordnung entfernt.'); }
+    else if (a === 'pay-on') {
+      const sel = b.parentElement.querySelector('select'), t = sel && ten(sel.value);
+      if (!t) { toast('Bitte zuerst den Mieter wählen.'); return; }
+      addTx(t, b.dataset.tx); toast(`Zugeordnet zu ${t.name}.`);
+    } else if (a === 'cost-edit') { ui.costEdit = id; rerender(); const f = $('#vm-cost-form'); if (f) f.scrollIntoView({ block: 'start' }); }
+    else if (a === 'cost-cancel') { ui.costEdit = null; rerender(); }
+    else if (a === 'cost-del') { const c = S.fmeta.find(m => m.id === id); if (c && confirm(`„${c.name}“ (${eur(c.amount)}) löschen?`)) { S.deleteFmeta(id); if (ui.costEdit === id) ui.costEdit = null; } }
+    else if (a === 'cost-copy') {
+      const o = curObj(), y = ui.costYear;
+      costs(o.id, y - 1).forEach(c => save({ type: 'rcost', obj: o.id, year: y, name: c.name, amount: c.amount, per: c.per, raw: c.raw, key: c.key, umlage: c.umlage, note: c.note, tx: [], est: true }));
+      toast(`Kosten aus ${y - 1} als Schätzung übernommen – mit den echten Rechnungen ersetzen, sobald sie da sind.`);
+    } else if (a === 'cost-take') {
+      const sel = b.parentElement.querySelector('select'), x = bank().find(t => t.id === b.dataset.tx), o = curObj();
+      if (!sel || !x || !o) return;
+      const amt = Math.abs(x.amount);
+      if (sel.value.startsWith('new:')) {
+        save({ type: 'rcost', obj: o.id, year: ui.costYear, name: sel.value.slice(4), amount: amt, per: 'year', raw: amt, key: 'direct', umlage: true, tx: [x.id], note: '' });
+        toast(`Als „${sel.value.slice(4)}“ übernommen – Name und Schlüssel kannst du in der Liste ändern.`);
+      } else {
+        const c = S.fmeta.find(m => m.id === sel.value);
+        // eine Schätzung wird von der ersten echten Buchung ersetzt, danach wird addiert
+        const base = c.est ? 0 : c.amount || 0;
+        save({ ...c, amount: base + amt, raw: base + amt, per: 'year', tx: [...(c.tx || []), x.id], est: false });
+        toast(`Zu „${c.name}“ addiert.`);
+      }
+    } else if (a === 'print') { ui.print = { id, y: +b.dataset.y }; ui.printAdj = null; window.scrollTo(0, 0); $('#main').scrollTop = 0; render(); }
+    else if (a === 'print-close') { ui.print = null; render(); }
+    else if (a === 'print-go') window.print();
+    else if (a === 'print-apply') {
+      const t = ten(ui.print.id), cur = stepAt(t, b.dataset.from) || steps(t).slice(-1)[0] || {};
+      save({ ...t, steps: [...(t.steps || []).filter(s => s.from !== b.dataset.from), { from: b.dataset.from, cold: cur.cold || 0, nk: +b.dataset.nk }] });
+      toast(`Neue Vorauszahlung ab ${fmt(b.dataset.from)} eingetragen.`);
+    }
+  });
+  document.addEventListener('change', ev => {
+    const c = ev.target.closest('[data-vm="print-adj"]');
+    if (c) { ui.printAdj = c.checked; render(); }
+  });
+  // Nach dem Speichern sollen die Formulare frisch sein (nicht die alten Eingaben wiederherstellen)
+  let skipKeep = false;
+  document.addEventListener('submit', ev => {
+    const f = ev.target.closest('[data-vm-form]');
+    if (!f) return;
+    ev.preventDefault();
+    skipKeep = true;
+    try { submit(f); } finally { skipKeep = false; }
+    render();
+  });
+  function submit(f) {
+    const v = n => (f.elements[n] ? f.elements[n].value.trim() : '');
+    const kind = f.dataset.vmForm, id = f.dataset.id;
+    if (kind === 'obj') {
+      const old = id ? obj(id) : null;
+      const o = save({ ...(old || { type: 'robj' }), name: v('name'), addr: v('addr'), area: parseNum(v('area')), units: parseNum(v('units')), persons: parseNum(v('persons')) });
+      ui.obj = o.id; lsSet('vm-obj', o.id); ui.form = null; toast('Immobilie gespeichert.');
+    } else if (kind === 'ten') {
+      const old = id ? ten(id) : null;
+      const base = { name: v('name'), addr: v('addr'), start: v('start'), end: v('end'), persons: parseNum(v('persons')), area: parseNum(v('area')), match: v('match') };
+      if (base.end && base.end < base.start) { toast('Auszug liegt vor dem Einzug.'); return; }
+      if (old) save({ ...old, ...base });
+      else {
+        const cold = parseEuro(v('cold')), nk = parseEuro(v('nk'));
+        if (cold == null || nk == null) { toast('Bitte Kaltmiete und Vorauszahlung eintragen.'); return; }
+        save({ type: 'rten', obj: f.dataset.obj, ...base, steps: [{ from: base.start, cold, nk }], tx: [], notx: [] });
+      }
+      ui.form = null; toast('Mieter gespeichert.');
+    } else if (kind === 'step') {
+      const t = ten(id), cold = parseEuro(v('cold')), nk = parseEuro(v('nk')), from = v('from');
+      if (!t || cold == null || nk == null || !from) { toast('Bitte Datum, Kaltmiete und Vorauszahlung eintragen.'); return; }
+      save({ ...t, steps: [...(t.steps || []).filter(s => s.from !== from), { from, cold, nk }] });
+      ui.form = null; toast(`Ab ${fmt(from)}: Warmmiete ${eur(cold + nk)}.`);
+    } else if (kind === 'cost') {
+      const raw = parseEuro(v('amount')), per = v('per') || 'year', o = curObj();
+      if (raw == null || !o) { toast('Bitte einen Betrag eintragen.'); return; }
+      const amount = Math.abs(raw) * (per === 'month' ? 12 : per === 'quarter' ? 4 : 1);
+      const old = id ? S.fmeta.find(m => m.id === id) : null;
+      save({ ...(old || { type: 'rcost', obj: o.id, year: ui.costYear, tx: [] }), name: v('name'), amount, per, raw: Math.abs(raw), key: v('key') || 'direct', umlage: f.elements.umlage.checked, note: v('note'), est: false });
+      ui.costEdit = null; toast(`${v('name')}: ${eur(amount)} im Jahr = ${eur(Math.round(amount / 12))} im Monat.`);
+    } else if (kind === 'cost-q') { ui.costQ = v('q'); rerender(); }
+    else if (kind === 'settings') {
+      save({ ...settings(), id: 'vm-settings', type: 'rset', landlord: v('landlord'), laddr: v('laddr'), place: v('place'), iban: v('iban').toUpperCase(), days: parseNum(v('days')) || 30 });
+      toast('Absender gespeichert.');
+    }
+  }
+  window.addEventListener('hashchange', () => { const p = location.hash.slice(1); if (PARTS.includes(p) && p !== part) go(p); });
+  window.addEventListener('afterprint', () => { /* Druckansicht bleibt offen, „Zurück“ schließt sie */ });
+
+  // ---------- Start ----------
+  S.ready.then(() => {
+    S.onChange(render);
+    render();
+    Promise.resolve(S.sync()).then(() => F.pull()).then(render);
+    setInterval(() => { S.sync(); F.pull(); }, 15 * 60e3);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { S.sync(); F.pull(); } });
+  });
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('vm-sw.js', { scope: './vermietung.html' }).catch(() => {});
+  }
+  window.TB_VERMIETUNG = { _test: { settle, forecast, payGrid, paysOf, payMonth, keyShare, daysIn, rentIn, stepAt } };
+})();

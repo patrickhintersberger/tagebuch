@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<title>Vermietung</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1d21" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Vermietung">
+<link rel="manifest" href="vm.webmanifest?v=1">
+<link rel="icon" href="vm-icon.svg?v=1" type="image/svg+xml">
+<link rel="apple-touch-icon" href="vm-icon-180.png?v=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..24,400..600,0..1,0&icon_names=add,arrow_back,check,check_circle,close,content_copy,delete,description,edit,home,info,link,payments,person_add,print,receipt_long,schedule,sync,trending_down,trending_up,warning&display=block">
+<link rel="stylesheet" href="style.css?v=70">
+</head>
+<body class="fin-app vm-app">
+<div id="app">
+  <nav class="nav" id="nav" aria-label="Vermietung">
+    <div class="brand"><img src="vm-icon.svg" alt="" width="26" height="26"><b>Vermietung</b></div>
+    <button data-part="uebersicht"><span class="ms">home</span><span>Übersicht</span></button>
+    <button data-part="zahlungen"><span class="ms">payments</span><span>Zahlungen</span></button>
+    <button data-part="kosten"><span class="ms">receipt_long</span><span>Kosten</span></button>
+    <button data-part="abrechnung"><span class="ms">description</span><span>Abrechnung</span></button>
+    <button class="nav-settings sync-btn" data-act="sync" id="sync-btn"><span class="ms">sync</span><span>Abgleich</span><i class="sync-dot"></i></button>
+  </nav>
+  <main id="main"></main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="config.js?v=70"></script>
+<script src="sperre.js?v=70"></script>
+<script src="store.js?v=70"></script>
+<script src="finanzen.js?v=70"></script>
+<script src="vermietung.js?v=70"></script>
+</body>
+</html>

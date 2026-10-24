@@ -7,6 +7,7 @@
   // Auf Patricks Server (…/daily/) meldet man sich mit dem CRM-Login an. Das Token gilt dort für alle drei Apps.
   const ON_SERVER = /^\/daily(\/|$)/.test(location.pathname);
   const FIN = /finanzen\.html$/.test(location.pathname); // eigene Finanzen-App, gleiche Anmeldung
+  const VM = /vermietung\.html$/.test(location.pathname); // eigene Vermietungs-App, gleiche Anmeldung
   let token = null, repo = null;
   try {
     token = localStorage.getItem('tb-token'); repo = localStorage.getItem('tb-repo');
@@ -26,8 +27,8 @@
     box.className = 'sperre';
     box.innerHTML = `
       <form class="sperre-karte">
-        ${FIN ? '<div class="brand"><img src="fin-icon.svg" alt="" width="26" height="26"><b>Finanzen</b></div>' : '<div class="brand"><span class="ms fill">auto_stories</span><b>Daily</b></div>'}
-        ${ON_SERVER ? `<p>${FIN ? 'Deine Finanzen sind privat.' : 'Dieses Tagebuch ist privat.'} Melde dich mit deinem CRM-Login an.</p>
+        ${VM ? '<div class="brand"><img src="vm-icon.svg" alt="" width="26" height="26"><b>Vermietung</b></div>' : FIN ? '<div class="brand"><img src="fin-icon.svg" alt="" width="26" height="26"><b>Finanzen</b></div>' : '<div class="brand"><span class="ms fill">auto_stories</span><b>Daily</b></div>'}
+        ${ON_SERVER ? `<p>${VM ? 'Deine Vermietung ist privat.' : FIN ? 'Deine Finanzen sind privat.' : 'Dieses Tagebuch ist privat.'} Melde dich mit deinem CRM-Login an.</p>
         <input name="email" type="email" placeholder="E-Mail" autocomplete="username" required>
         <input name="password" type="password" placeholder="Passwort" autocomplete="current-password" required>`
         : `<p>Dieses Tagebuch ist privat. Zum Öffnen mit dem GitHub-Token anmelden.</p>

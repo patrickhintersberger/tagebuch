@@ -12,6 +12,7 @@ Persönliche PWA (Vanilla-JS, kein Build): Tagebuch im Diarium-Stil, Gewohnheite
 - Neue Dateien in `SHELL` von `sw.js` eintragen und `CACHE` hochzählen, sonst bleibt die alte Version im Handy. Neue Material-Icons zusätzlich in `index.html` bei `icon_names=` (alphabetisch).
 
 ## Daten
+- Vermietung (seit 24.10.2026 eigene App `vermietung.html` + `vermietung.js`, Symbol `vm-icon*`, Service Worker `vm-sw.js`): Immobilien, Mieter mit Mietverlauf, Kosten und Absender liegen in `fmeta` (Typen `robj`, `rten`, `rcost`, `rset`, Beträge in Cent); Mieteingänge und Kosten kommen aus den Bankbuchungen (`TB_FINANZEN.enriched`). Nebenkostenabrechnung als Druckansicht.
 - Gruppen (wie Splitwise, Bereich „Gruppen“ der Finanzen-App): `gruppen.js` (Rechnen + Ansicht, auch für Gäste), `fin-gruppen.js` (Patricks Seite: Anlegen, Einladungslink, Verknüpfung mit Bankbuchungen über `split[].g` bzw. `repay`+`rg`), Gast-Seite `gruppe.html#<Schlüssel>` ohne Login. Daten liegen nur auf dem Server (Tabellen `fin_groups`/`fin_group_items` in `apps.db`, API `/store/groups` und `/store/gast`, siehe `../MCP-Server/src/store/groups.ts`), nicht im GitHub-Spiegel.
 - Maßgeblich: SQLite `apps.db` im Docker-Volume `mcp-data` auf dem VPS (Backups in `/data/backups`, Spiegel nachts in das private Repo `tagebuch-daten`: `data/<Jahr>.json`, `photos/`, `thumbs/`). Claude greift über die MCP-Tools `daily_*` zu (Server `mm-apps`).
 - Auf dem Gerät: IndexedDB. Zusammenführung pro Eintrag nach `updatedAt`, Löschungen bleiben als Markierung.
