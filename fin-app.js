@@ -12,8 +12,8 @@
   const eur = c => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
   const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
-  const PARTS = ['monat', 'uebersicht', 'jahr', 'vermoegen', 'planung', 'vorschau', 'gruppen'];
-  const MORE = ['jahr', 'planung', 'vorschau']; // am Handy hinter „Mehr“
+  const PARTS = ['monat', 'uebersicht', 'jahr', 'vermoegen', 'kredite', 'planung', 'vorschau', 'gruppen'];
+  const MORE = ['jahr', 'kredite', 'planung', 'vorschau']; // am Handy hinter „Mehr“
   let part = PARTS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (PARTS.includes(lsGet('fin-part')) ? lsGet('fin-part') : 'monat');
 
   function toast(msg) {

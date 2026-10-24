@@ -1033,3 +1033,12 @@ img.missing { opacity: .35; }
   .fin-app .fin-table th, .fin-app .fin-table td { padding: 5px 5px; }
   .fin-app .fin-table tbody th { max-width: 190px; }
 }
+/* Bereich Kredite */
+.fin-loan-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.fin-loan-head small { display: block; color: var(--ink-3); font-size: 13px; }
+.fin-loan-head b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.fin-loan-head b.neg, .fin-loan-facts .neg { color: var(--danger); }
+.fin-loan-facts { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0; font-size: 14px; color: var(--ink-2); }
+.fin-loan details { margin: 6px 0; }
+.fin-loan details summary { cursor: pointer; color: var(--accent); font-size: 14px; margin-bottom: 6px; }
+.fin-loan .fin-table table { min-width: 0; }

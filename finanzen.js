@@ -380,6 +380,9 @@
   function worthAt(index, iso, meta) {
     const acc = balancesAt(index, iso);
     for (const name of Object.keys(acc)) if (meta[name] && meta[name].hidden) delete acc[name];
+    // Kreditkonto mit eigenem Tilgungsplan (gleicher Name): ab Planbeginn zählt der Plan, nicht das Konto (sonst doppelt)
+    const iPlan = iso > todayISO() ? todayISO() : iso;
+    for (const l of loanEntries()) if (iPlan >= l.start) for (const name of Object.keys(acc)) if (name === l.name || acctLabel(name, meta) === l.name) delete acc[name];
     const assets = assetsAt(iso);
     let liquid = 0, tax = 0, loans = 0, goods = 0, debts = 0;
     for (const [name, a] of Object.entries(acc)) {
@@ -1034,28 +1037,80 @@
   const msOpen = () => { const m = S.fmeta.find(x => x.id === 'ms-open') || {}; return { inv: m.inv || [], todo: m.todo || [] }; };
   const MS_LISTS = [['inv', 'Offene Rechnungen'], ['todo', 'Noch zu schreiben']];
 
-  function loanBox(w) {
+  // Zahlungsplan eines Kredits: die nächsten n Abbuchungen ab heute mit Zins- und Tilgungsanteil
+  function loanSchedule(l, n) {
+    const now = loanAt(l, todayISO()) || { bal: l.principal, date: l.start };
+    const day = l.day || +l.start.slice(8, 10);
+    const base = now.date > todayISO() ? now.date : todayISO();
+    let bal = now.bal, y = +base.slice(0, 4), m = +base.slice(5, 7) - 1;
+    const out = [];
+    for (let i = 0; i < 24 && out.length < n && bal > 0; i++, m++) {
+      if (m > 11) { m = 0; y++; }
+      const d = `${y}-${String(m + 1).padStart(2, '0')}-${String(Math.min(day, new Date(Date.UTC(y, m + 1, 0)).getUTCDate())).padStart(2, '0')}`;
+      if (d <= base || d <= l.start) continue;
+      const zins = Math.round(bal * (l.rate || 0) / 1200), tilg = Math.min(bal, (l.payment || 0) - zins);
+      bal = Math.max(0, bal - tilg);
+      out.push({ date: d, zins, tilg, bal });
+    }
+    return out;
+  }
+  // Zinsen bis zum Ende bei gleicher Rate
+  function loanInterestLeft(l) {
+    let bal = (loanAt(l, todayISO()) || { bal: l.principal }).bal, sum = 0;
+    for (let i = 0; i < 720 && bal > 0; i++) { const z = Math.round(bal * (l.rate || 0) / 1200); if (z >= l.payment) return null; sum += z; bal = Math.max(0, bal + z - l.payment); }
+    return sum;
+  }
+
+  // ---------- Kredite (eigener Bereich) ----------
+  // Kredite mit Tilgungsplan, dazu Kredite ohne Plan (Kreditkonten aus Finanzguru, negative Sachwerte) mit „Plan anlegen“.
+  function loansView(w) {
     const loans = loanEntries();
-    const names = Object.entries(w.assets).filter(([, a]) => a.amount < 0).map(([n]) => n);
+    const planned = new Set(loans.map(l => l.name));
     const de = v => (v / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fmt = d => new Date(d).toLocaleDateString('de-DE');
     const mon = d => { const x = new Date(d); return `${MONTHS_LONG[x.getMonth()]} ${x.getFullYear()}`; };
+    const pct = r => String(r).replace('.', ',');
+    const without = [
+      ...Object.entries(w.acc).filter(([n, a]) => LOAN_ACC.test(n) && a.bal < 0).map(([n, a]) => ({ name: acctLabel(n, acctMeta()), bal: -a.bal, date: a.date, acc: true })),
+      ...Object.entries(w.assets).filter(([n, a]) => a.amount < 0 && !planned.has(n)).map(([n, a]) => ({ name: n, bal: -a.amount, date: a.date })),
+    ].filter(x => !planned.has(x.name));
+    const now = loans.map(l => ({ l, r: loanAt(l, todayISO()) || { bal: l.principal, date: l.start }, next: loanSchedule(l, 12) }));
+    const total = now.reduce((s, x) => s + x.r.bal, 0) + without.reduce((s, x) => s + x.bal, 0);
+    const rates = loans.reduce((s, l) => s + (l.payment || 0), 0);
+    const zinsM = now.reduce((s, x) => s + (x.next[0] ? x.next[0].zins : 0), 0);
+    const tilgM = now.reduce((s, x) => s + (x.next[0] ? x.next[0].tilg : 0), 0);
+    const pre = ui.loanNew || {};
     const edit = ui.loanEdit ? loans.find(l => l.id === ui.loanEdit) : null;
-    const v = edit || { name: '', principal: '', rate: '', payment: '', day: '', start: todayISO() };
-    return `<details class="set fin-assets ms-loans"${ui.loanOpen || edit ? ' open' : ''}><summary data-fin="loan-toggle">Kredite mit Tilgungsplan${loans.length ? ` (${loans.length})` : ''}</summary>
-      <p class="hint">Für Kredite, die keine Bank automatisch liefert: Restschuld, Zinssatz und Monatsrate eintragen. Die App zieht dann jeden Monat am Abbuchungstag die Tilgung ab. Nach einer Sondertilgung im grünen Block die neue Restschuld eintragen, ab da rechnet sie weiter.</p>
-      ${loans.map(l => { const r = loanAt(l, todayISO()) || { bal: l.principal }; const end = loanEnd(l);
-        return `<div class="ms-row"><span><b>${esc(l.name)}</b><small>Rate ${eur(l.payment)} am ${l.day || +l.start.slice(8, 10)}. · ${String(l.rate).replace('.', ',')} % · ${end ? `abbezahlt ${mon(end)}` : 'Rate deckt die Zinsen nicht'}</small></span>
-          <b>${eur(-r.bal)}</b><button class="chip" data-fin="loan-edit" data-id="${esc(l.id)}">Ändern</button><button class="chip" data-fin="loan-del" data-id="${esc(l.id)}">Plan löschen</button></div>`; }).join('')}
-      <form class="fin-split" data-fin-form="loan"${edit ? ` data-id="${esc(edit.id)}"` : ''}>
-        <datalist id="fin-loan-names">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
-        <input name="name" list="fin-loan-names" placeholder="Name, z. B. Kredit Wohnung" value="${esc(v.name)}" required>
-        <input name="principal" inputmode="decimal" placeholder="Restschuld" value="${v.principal ? de(v.principal) : ''}" required>
-        <span>am</span><input name="start" type="date" value="${esc(v.start)}" required>
-        <input name="rate" inputmode="decimal" placeholder="Zins % p. a." value="${v.rate !== '' ? String(v.rate).replace('.', ',') : ''}" required>
-        <input name="payment" inputmode="decimal" placeholder="Monatsrate" value="${v.payment ? de(v.payment) : ''}" required>
-        <input name="day" inputmode="numeric" placeholder="Abbuchungstag" value="${v.day || ''}">
-        <button class="btn small">${edit ? 'Speichern' : 'Plan anlegen'}</button>${edit ? '<button type="button" class="btn ghost small" data-fin="loan-cancel">Abbrechen</button>' : ''}
-      </form></details>`;
+    const v = edit || { name: pre.name || '', principal: pre.principal || '', rate: '', payment: '', day: '', start: todayISO() };
+    const names = [...new Set(without.map(x => x.name))];
+    return `<section class="fin-kpis">
+        <div><span>Restschuld gesamt</span><b class="bad">${eur(-total)}</b><small>alle Kredite und Finanzierungen</small></div>
+        <div><span>Monatsraten</span><b>${eur(rates)}</b><small>Kredite mit Tilgungsplan</small></div>
+        <div><span>Davon Zinsen</span><b>${eur(zinsM)}</b><small>nächste Abbuchungen</small></div>
+        <div><span>Davon Tilgung</span><b class="ok">${eur(tilgM)}</b><small>so viel weniger Schulden</small></div>
+      </section>
+      ${now.map(({ l, r, next }) => { const end = loanEnd(l), zl = loanInterestLeft(l);
+        return `<section class="set fin-loan">
+          <header class="fin-loan-head"><div><h3>${esc(l.name)}</h3><small>${pct(l.rate)} % Zinsen · Rate ${eur(l.payment)} am ${l.day || +l.start.slice(8, 10)}. · Stand ${fmt(r.date)}</small></div><b class="neg">${eur(-r.bal)}</b></header>
+          <div class="fin-loan-facts"><span>${end ? `Abbezahlt <b>${mon(end)}</b>` : '<b class="neg">Rate deckt die Zinsen nicht</b>'}</span>${zl != null ? `<span>Zinsen bis dahin <b>${eur(zl)}</b></span>` : ''}${next[0] ? `<span>Nächste Rate ${fmt(next[0].date)}: <b>${eur(next[0].zins)}</b> Zinsen, <b>${eur(next[0].tilg)}</b> Tilgung</span>` : ''}</div>
+          ${next.length ? `<details><summary>Zahlungsplan nächste ${next.length} Monate</summary><div class="ct-table fin-table"><table><thead><tr><th>Datum</th><th>Zinsen</th><th>Tilgung</th><th>Restschuld danach</th></tr></thead><tbody>
+            ${next.map(x => `<tr><th>${fmt(x.date)}</th><td>${eur(x.zins)}</td><td>${eur(x.tilg)}</td><td>${eur(-x.bal)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
+          <div class="row-btns left"><button class="chip" data-fin="loan-edit" data-id="${esc(l.id)}">Ändern / Sondertilgung</button><button class="chip" data-fin="loan-del" data-id="${esc(l.id)}">Plan löschen</button></div>
+        </section>`; }).join('')}
+      ${without.length ? `<section class="set"><h3>Ohne Tilgungsplan</h3><p class="hint">Diese Kredite stehen mit dem letzten bekannten Wert drin (Finanzguru-Datei oder von Hand). Mit einem Plan rechnet die App sie jeden Monat selbst weiter.</p>
+        ${without.map(x => `<div class="ms-row"><span>${esc(x.name)}<small>${x.acc ? 'Kreditkonto' : 'von Hand'} · Stand ${fmt(x.date)}</small></span><b class="neg">${eur(-x.bal)}</b><button class="chip" data-fin="loan-new" data-name="${esc(x.name)}" data-v="${x.bal}">Plan anlegen</button></div>`).join('')}</section>` : ''}
+      <section class="set" id="fin-loan-form"><h3>${edit ? `„${esc(edit.name)}“ ändern` : 'Neuer Tilgungsplan'}</h3>
+        <p class="hint">Restschuld, Zinssatz und Monatsrate eintragen. Ab dem Datum zieht die App an jedem Abbuchungstag die Tilgung ab. Nach einer Sondertilgung hier die neue Restschuld mit heutigem Datum eintragen.</p>
+        <form class="fin-split" data-fin-form="loan"${edit ? ` data-id="${esc(edit.id)}"` : ''}>
+          <datalist id="fin-loan-names">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+          <input name="name" list="fin-loan-names" placeholder="Name, z. B. Kredit Wohnung" value="${esc(v.name)}" required>
+          <input name="principal" inputmode="decimal" placeholder="Restschuld" value="${v.principal ? de(edit ? (loanAt(edit, todayISO()) || { bal: edit.principal }).bal : v.principal) : ''}" required>
+          <span>am</span><input name="start" type="date" value="${esc(edit ? todayISO() : v.start)}" required>
+          <input name="rate" inputmode="decimal" placeholder="Zins % p. a." value="${v.rate !== '' ? pct(v.rate) : ''}" required>
+          <input name="payment" inputmode="decimal" placeholder="Monatsrate" value="${v.payment ? de(v.payment) : ''}" required>
+          <input name="day" inputmode="numeric" placeholder="Abbuchungstag" value="${v.day || ''}">
+          <button class="btn small">${edit ? 'Speichern' : 'Plan anlegen'}</button>${edit || ui.loanNew ? '<button type="button" class="btn ghost small" data-fin="loan-cancel">Abbrechen</button>' : ''}
+        </form></section>`;
   }
 
   function sheetView(items, w, meta, openOf) {
@@ -1105,7 +1160,6 @@
         ${net ? `<div class="ms-calc">${row('Netto', net)}${row(`+ USt ${Math.round(UST_RATE * 100)} %`, Math.round(net * UST_RATE))}${row('Gesamt brutto', Math.round(net * (1 + UST_RATE)), '', 'tot')}${row(`− Steuer-Rücklage (${rate} %)`, -taxRes)}${row('Bleibt nach Steuer', net - taxRes, '', 'tot')}</div>` : ''}
       </section>
     </div>
-    ${loanBox(w)}
     ${accs.length ? `<details class="set fin-assets ms-assign"${ui.msAssignOpen ? ' open' : ''}><summary>Konten den Blöcken zuordnen</summary>
       <div class="ms-assign-list">${accs.map(([n]) => `<label><span>${esc(acctLabel(n, meta))}</span><select data-fin="ms-blk" data-acc="${esc(n)}">${MS_BLOCKS.map(([k, l]) => `<option value="${k}"${acctBlock(n, meta) === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}</div>
       <p class="hint">Konto ohne Buchungen (z. B. Geldbeutel, Rücklagen bar) von Hand dazunehmen:</p>
@@ -1283,12 +1337,12 @@
     const nm = new Set(sums.map(t => t.date.slice(0, 7)));
     const counted = [...sums, ...tx.filter(t => !nm.has(t.date.slice(0, 7)))];
     const index = balanceIndex(tx), meta = acctMeta();
-    const title = part === 'monat' ? 'Aktueller Monat' : part === 'planung' ? 'Monatsplanung' : 'Vorschau';
-    const sub = part === 'monat' ? 'Standard-Posten abhaken und abgleichen' : part === 'planung' ? 'Kunden, Ausgaben und Steuern der nächsten Monate' : 'Kontostand der nächsten Monate, Standard-Ausgaben und was du verdienen musst';
+    const title = part === 'monat' ? 'Aktueller Monat' : part === 'planung' ? 'Monatsplanung' : part === 'kredite' ? 'Kredite' : 'Vorschau';
+    const sub = part === 'monat' ? 'Standard-Posten abhaken und abgleichen' : part === 'planung' ? 'Kunden, Ausgaben und Steuern der nächsten Monate' : part === 'kredite' ? 'Restschuld, Tilgungspläne und wann alles abbezahlt ist' : 'Kontostand der nächsten Monate, Standard-Ausgaben und was du verdienen musst';
     main.innerHTML = `<div class="page fin">
       <header class="page-head"><div><h1>${title}</h1><p>${sub}</p></div></header>
       ${ui.msg ? `<p class="fin-msg">${esc(ui.msg)}${ui.undo ? ` <button class="chip" data-fin="undup" data-id="${esc(ui.undo)}">Rückgängig</button>` : ''}</p>` : ''}
-      ${part === 'monat' ? monthView(tx, index, meta) : part === 'planung' ? planView(counted) : forecastView(counted, index, meta)}
+      ${part === 'monat' ? monthView(tx, index, meta) : part === 'planung' ? planView(counted) : part === 'kredite' ? loansView(worthAt(index, todayISO(), meta)) : forecastView(counted, index, meta)}
     </div>`;
     if (part === 'planung' && ui.mpFocus) {
       const { l, i, k } = ui.mpFocus;
@@ -1394,7 +1448,7 @@
       ${!all.length ? `<section class="set"><h3>Noch keine Buchungen</h3><p class="hint">Lies den Finanzguru-Export (Excel) oder eine CSV aus dem Online-Banking über „Datei einlesen“ ein. Mehrfaches Einlesen erzeugt keine doppelten Buchungen.</p></section>` : `
       <div class="chips fin-years">${years.map(y => `<button class="chip" aria-pressed="${y === ui.year}" data-fin="year" data-y="${y}">${y}</button>`).join('')}</div>
       <div class="chips fin-months"><button class="chip" aria-pressed="${ui.month === null}" data-fin="month" data-m="">Ganzes Jahr</button>${MONTHS.map((m, i) => `<button class="chip" aria-pressed="${ui.month === i}" data-fin="month" data-m="${i}">${m}</button>`).join('')}</div>
-      ${P === 'vermoegen' ? `${wealthView(tx)}${loanBox(worthAt(balanceIndex(tx), todayISO(), acctMeta()))}` : ''}
+      ${P === 'vermoegen' ? `${wealthView(tx)}<p class="hint">Kredite mit Tilgungsplan pflegst du im Bereich „Kredite“.</p>` : ''}
       ${P === 'uebersicht' ? `<section class="fin-kpis">
         <div><span>Einnahmen</span><b>${eur0(income)}</b></div>
         <div><span>Ausgaben privat</span><b>${eur0(out)}</b></div>
@@ -1512,8 +1566,9 @@
     else if (a === 'split-half') { const f = b.closest('form'); f.a.value = (+b.dataset.v / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 }); }
     else if (a === 'debts-toggle') ui.debtsOpen = !b.closest('details').open;
     else if (a === 'loan-toggle') ui.loanOpen = !b.closest('details').open;
-    else if (a === 'loan-edit') { ui.loanEdit = b.dataset.id; rerender(); }
-    else if (a === 'loan-cancel') { ui.loanEdit = null; rerender(); }
+    else if (a === 'loan-edit') { ui.loanEdit = b.dataset.id; ui.loanNew = null; rerender(); const f = document.getElementById('fin-loan-form'); if (f) f.scrollIntoView({ behavior: 'smooth' }); }
+    else if (a === 'loan-new') { ui.loanEdit = null; ui.loanNew = { name: b.dataset.name, principal: +b.dataset.v }; rerender(); const f = document.getElementById('fin-loan-form'); if (f) { f.scrollIntoView({ behavior: 'smooth' }); const r = f.querySelector('[name="rate"]'); if (r) r.focus(); } }
+    else if (a === 'loan-cancel') { ui.loanEdit = null; ui.loanNew = null; rerender(); }
     else if (a === 'loan-del') { const l = loanEntries().find(x => x.id === b.dataset.id); if (l && confirm(`Tilgungsplan „${l.name}“ löschen? Der Kredit zählt dann wieder mit dem letzten Wert von Hand.`)) { ui.msg = `Tilgungsplan „${l.name}“ gelöscht.`; S.deleteFmeta(l.id); } }
     else if (a === 'split-del' || a === 'repay-del') {
       const t = S.finance.find(x => x.id === b.closest('.fin-row').dataset.id);
@@ -1706,7 +1761,7 @@
     const name = f.name.value.trim();
     if (!name || !principal || !payment || !Number.isFinite(rate) || rate < 0 || rate > 30 || !f.start.value) { ui.msg = 'Bitte Name, Restschuld, Datum, Zinssatz (z. B. 3,1) und Monatsrate eintragen.'; rerender(); return; }
     const old = f.dataset.id ? loanEntries().find(l => l.id === f.dataset.id) : loanEntries().find(l => l.name === name);
-    ui.loanEdit = null; ui.loanOpen = true;
+    ui.loanEdit = null; ui.loanNew = null; ui.loanOpen = true;
     ui.msg = `Tilgungsplan „${name}“ gespeichert – die Restschuld rechnet sich ab jetzt jeden Monat selbst weiter.`;
     S.saveFmeta({ ...(old || {}), type: 'loan', name, principal, start: f.start.value, rate, payment, ...(day ? { day } : { day: undefined }) });
   });
