@@ -303,10 +303,10 @@
   // Bereiche: Übersicht (alle Immobilien) oder eine Immobilie mit den Reitern Zahlungen, Kosten, Abrechnung.
   // Adresse: #uebersicht bzw. #objekt-<id>
   const SUBS = ['zahlungen', 'kosten', 'abrechnung'];
-  const fromHash = () => { const h = location.hash.slice(1); return h.startsWith('objekt-') ? { part: 'objekt', obj: h.slice(7) } : h === 'uebersicht' || h === 'rechner' ? { part: h } : null; };
-  const start = fromHash() || (lsGet('vm-part') === 'objekt' ? { part: 'objekt', obj: lsGet('vm-obj') || '' } : lsGet('vm-part') === 'rechner' ? { part: 'rechner' } : { part: 'uebersicht' });
+  const fromHash = () => { const h = location.hash.slice(1); return h.startsWith('objekt-') ? { part: 'objekt', obj: h.slice(7) } : h === 'uebersicht' || h === 'rechner' || h === 'kalkulation' ? { part: h } : null; };
+  const start = fromHash() || (lsGet('vm-part') === 'objekt' ? { part: 'objekt', obj: lsGet('vm-obj') || '' } : ['rechner', 'kalkulation'].includes(lsGet('vm-part')) ? { part: lsGet('vm-part') } : { part: 'uebersicht' });
   let part = start.part;
-  const ui = { obj: start.obj || lsGet('vm-obj') || '', sub: SUBS.includes(lsGet('vm-sub')) ? lsGet('vm-sub') : 'zahlungen', fold: new Set((lsGet('vm-fold') || '').split(',').filter(Boolean)), payYear: THIS_YEAR, costYear: THIS_YEAR - 1, setYear: THIS_YEAR - 1, form: null, costQ: '', print: null, printAdj: null, costEdit: null, showHidden: false, resOpen: new Set(), calcSub: lsGet('vm-calc-sub') === 'kalk' ? 'kalk' : 'bier' };
+  const ui = { obj: start.obj || lsGet('vm-obj') || '', sub: SUBS.includes(lsGet('vm-sub')) ? lsGet('vm-sub') : 'zahlungen', fold: new Set((lsGet('vm-fold') || '').split(',').filter(Boolean)), payYear: THIS_YEAR, costYear: THIS_YEAR - 1, setYear: THIS_YEAR - 1, form: null, costQ: '', print: null, printAdj: null, costEdit: null, showHidden: false, resOpen: new Set() };
   const curObj = () => { const all = objs(); return all.find(o => o.id === ui.obj) || all[0] || null; };
 
   function toast(msg) {
@@ -713,12 +713,12 @@
     const top = main.scrollTop;
     const o = curObj();
     // Rechner: während eine Eingabe aktiv ist (Regler ziehen, Zahl tippen) nicht neu zeichnen
-    if (part === 'rechner' && main.contains(document.activeElement) && document.activeElement.closest('.vm-calc, .vm-kalk')) return;
-    const kalk = ui.calcSub === 'kalk' && window.TB_VM_KALK;
+    // Bierdeckel (#rechner) und Kalkulation (#kalkulation) sind eigene Einträge in der Navigation
+    if ((part === 'rechner' || part === 'kalkulation') && main.contains(document.activeElement) && document.activeElement.closest('.vm-calc, .vm-kalk')) return;
     main.innerHTML = part === 'rechner'
-      ? `<div class="page vm-page vm-calc-page"><header class="page-head"><div><h1>Rechner</h1><p>${kalk ? 'Kalkulation: lohnt sich die Immobilie – Cashflow, Steuer, Vermögen über die Jahre' : 'Bierdeckelrechnung: lohnt sich ein Angebot auf den ersten Blick?'}</p></div></header>
-        <div class="vm-subtabs" role="tablist"><button role="tab" data-vm="calc-sub" data-s="bier" aria-selected="${!kalk}">${ms('calculate')} Bierdeckel</button><button role="tab" data-vm="calc-sub" data-s="kalk" aria-selected="${!!kalk}">${ms('table_chart')} Kalkulation</button></div>
-        ${kalk ? window.TB_VM_KALK.view() : calcView()}</div>`
+      ? `<div class="page vm-page vm-calc-page"><header class="page-head"><div><h1>Bierdeckel</h1><p>Lohnt sich ein Angebot auf den ersten Blick?</p></div></header>${calcView()}</div>`
+      : part === 'kalkulation'
+      ? `<div class="page vm-page vm-calc-page"><header class="page-head"><div><h1>Kalkulation</h1><p>Lohnt sich die Immobilie – Cashflow, Steuer und Vermögen über die Jahre</p></div></header>${window.TB_VM_KALK.view()}</div>`
       : part === 'uebersicht'
       ? `<div class="page vm-page"><header class="page-head"><div><h1>Vermietung</h1><p>Was gerade gilt: Kaltmiete, Nebenkosten, Warmmiete je Mieter</p></div></header>${overview()}</div>`
       : `<div class="page vm-page"><header class="page-head"><div><h1>${esc(o.name)}</h1><p>${esc(o.addr ? o.addr + ' · ' : '')}${SUB_HINT[ui.sub]}</p></div></header>
@@ -759,8 +759,7 @@
     }
     const a = b.dataset.vm, id = b.dataset.id;
     if (!a || b.tagName === 'INPUT') return;
-    if (a === 'calc-sub') { ui.calcSub = b.dataset.s; lsSet('vm-calc-sub', ui.calcSub); rerender(); return; }
-    if (a === 'calc-deep') { ui.calcSub = 'kalk'; lsSet('vm-calc-sub', 'kalk'); b.blur(); window.TB_VM_KALK.prefill(calcData()); rerender(); $('#main').scrollTop = 0; return; }
+    if (a === 'calc-deep') { b.blur(); window.TB_VM_KALK.prefill(calcData()); go('kalkulation'); return; }
     if (a === 'sub') { ui.sub = b.dataset.s; lsSet('vm-sub', ui.sub); ui.costEdit = null; rerender(); }
     else if (a === 'fold') { ui.fold.has(id) ? ui.fold.delete(id) : ui.fold.add(id); lsSet('vm-fold', [...ui.fold].join(',')); rerender(); }
     else if (a === 'go-obj') { if (b.dataset.s) { ui.sub = b.dataset.s; lsSet('vm-sub', ui.sub); } go('objekt', id); }

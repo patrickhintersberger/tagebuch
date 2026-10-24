@@ -1068,7 +1068,7 @@ img.missing { opacity: .35; }
 .vm-subtabs button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
 .vm-app .nav .vm-navobj span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 @media (min-width: 900px) { .vm-app .nav .vm-navobj { height: auto; min-height: 42px; padding-top: 6px; padding-bottom: 6px; } .vm-app .nav .vm-navobj span:last-child { white-space: normal; line-height: 1.25; } }
-@media (max-width: 899px) { .vm-app .nav .vm-navobj span:last-child { max-width: 90px; } .vm-subtabs button .ms { display: none; } }
+@media (max-width: 899px) { .vm-app .nav button { min-width: 0; } .vm-app .nav button span:last-child { font-size: 10px; max-width: 100%; padding: 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .vm-subtabs button .ms { display: none; } }
 .vm-obj-head small, .vm-ten-head small, .vm-settle small { display: block; color: var(--ink-3); font-size: 13px; }
 .vm-ten { border-top: 1px solid var(--line); padding: 12px 0 4px; }
 .vm-ten-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
