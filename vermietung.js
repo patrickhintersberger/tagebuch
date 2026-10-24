@@ -4,7 +4,7 @@
 // und die Nebenkostenabrechnung als Druckansicht (PDF über „Drucken“).
 // Daten in fmeta (alle Beträge in Cent, synchronisiert wie die übrigen Finanz-Einstellungen):
 //   {type: 'robj', name, addr, area (m² gesamt), units, persons, loans: [IDs der Kredite aus der Finanzen-App], afa (Cent/Jahr), asset (Name des Sachwerts in der Finanzen-App)}                       Immobilie
-//   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), fcHide (Prognose in Übersicht aus), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
+//   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), toName/salut (Adressfeld/Anrede im Brief), fcHide (Prognose in Übersicht aus), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
 //   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, pct (davon umlagefähig, %), tx: [...], note, est}
 //   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days, taxRate}             Absender der Abrechnung
 //   {id: 'vm-hidden', type: 'rhide', tx: [...]}                                         ausgeblendete Mieteingänge
@@ -342,6 +342,9 @@
       <div class="vm-grid">
         <label>Name(n)<input name="name" required placeholder="Vor- und Nachname" value="${esc(v.name)}"></label>
         <label>Anschrift für die Abrechnung<input name="addr" placeholder="leer = Anschrift der Immobilie" value="${esc(v.addr)}"></label>
+        <label>Name im Adressfeld<input name="toName" placeholder="z. B. Frau und Herr Tatjana und Sergio Köberlein" value="${esc(v.toName)}"></label>
+        <label>Anrede im Brief<input name="salut" list="vm-saluts" placeholder="z. B. Sehr geehrte Frau Hamann" value="${esc(v.salut)}"></label>
+        <datalist id="vm-saluts">${['Sehr geehrte Frau ', 'Sehr geehrter Herr ', 'Sehr geehrte Frau , sehr geehrter Herr ', 'Sehr geehrte Damen und Herren', 'Liebe ', 'Lieber '].map(x => `<option value="${esc(x)}">`).join('')}</datalist>
         <label>Einzug / Mietbeginn<input name="start" type="date" required value="${esc(v.start || '')}"></label>
         <label>Auszug (leer = läuft)<input name="end" type="date" value="${esc(v.end || '')}"></label>
         <label>Personen<input name="persons" inputmode="numeric" value="${esc(v.persons || '')}"></label>
@@ -560,11 +563,11 @@
         <button class="btn small" data-vm="print-go">${ms('print')} Drucken / als PDF sichern</button></div>
       <article class="vm-letter">
         <p class="vm-from">${esc([st.landlord, st.laddr].filter(Boolean).join(' · ') || 'Absender unter „Abrechnung“ eintragen')}</p>
-        <p class="vm-to">${esc(t.name)}${toAddr.map(l => `<br>${esc(l)}`).join('')}</p>
+        <p class="vm-to">${esc(t.toName || t.name)}${toAddr.map(l => `<br>${esc(l)}`).join('')}</p>
         <p class="vm-date">${esc(st.place ? st.place + ', ' : '')}${fmt(today)}</p>
         <h2>Nebenkostenabrechnung ${r.y}</h2>
         <p>Mietobjekt: ${esc(o.name)}${o.addr ? `, ${esc(o.addr)}` : ''}<br>Abrechnungszeitraum: ${fmt(r.from)} bis ${fmt(r.to)} (${r.d} Tage)</p>
-        <p>Guten Tag ${esc(t.name)},<br>hiermit erhalten Sie die Abrechnung der Betriebskosten für ${r.y}.</p>
+        <p>${esc((t.salut || `Guten Tag ${t.name}`).replace(/[,\s]+$/, ''))},<br>hiermit erhalten Sie die Abrechnung der Betriebskosten für ${r.y}.</p>
         <table class="vm-ltable"><thead><tr><th>Kostenart</th><th>Gesamtkosten</th><th>Umlageschlüssel</th><th>Ihr Anteil</th><th>Betrag</th></tr></thead><tbody>
           ${r.lines.map(l => `<tr><td>${esc(l.c.name)}</td><td>${eur(l.base)}${pctOf(l.c) < 100 ? `<small class="vm-lsmall">${pctTxt(pctOf(l.c))} von ${eur(l.c.amount)}</small>` : ''}</td><td>${esc(keyText(l.c.key, t, o))}</td><td>${shareTxt(l)}</td><td>${eur(l.amt)}</td></tr>`).join('') || '<tr><td colspan="5">Keine umlagefähigen Kosten erfasst.</td></tr>'}
         </tbody><tfoot>
@@ -751,7 +754,7 @@
       ui.obj = o.id; lsSet('vm-obj', o.id); ui.form = null; toast('Immobilie gespeichert.');
     } else if (kind === 'ten') {
       const old = id ? ten(id) : null;
-      const base = { name: v('name'), addr: v('addr'), start: v('start'), end: v('end'), persons: parseNum(v('persons')), area: parseNum(v('area')), match: v('match'), doc: v('doc') };
+      const base = { name: v('name'), addr: v('addr'), start: v('start'), end: v('end'), persons: parseNum(v('persons')), area: parseNum(v('area')), match: v('match'), doc: v('doc'), toName: v('toName'), salut: v('salut') };
       if (base.end && base.end < base.start) { toast('Auszug liegt vor dem Einzug.'); return; }
       if (old) save({ ...old, ...base });
       else {
