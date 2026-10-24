@@ -2,13 +2,13 @@
 // Beim Installieren wird die ganze App samt Bibliotheken und Schriften auf dem Gerät abgelegt.
 // Eigene Dateien kommen zuerst aus dem Netz (damit Updates sofort ankommen), aber nur, wenn das Netz
 // schnell antwortet; sonst sofort aus dem Zwischenspeicher. Bibliotheken und Schriften kommen direkt aus dem Zwischenspeicher.
-const CACHE = 'tagebuch-v115';
+const CACHE = 'tagebuch-v116';
 const LIBS = ['cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 const SHELL = ['index.html', 'app.js', 'store.js', 'finanzen.js', 'identitaet.js', 'freigabe.js', 'config.js', 'sperre.js', 'style.css', 'geo.js', 'manifest.webmanifest',
   'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png',
   'finanzen.html', 'fin-app.js', 'fin-extra.js', 'gruppen.js', 'fin-gruppen.js', 'gruppe.html', 'fin-sw.js', 'fin.webmanifest', 'fin-icon.svg', 'fin-icon-180.png', 'fin-icon-192.png', 'fin-icon-512.png', 'fin-icon-maskable-512.png',
   'vermietung.html', 'vermietung.js', 'vm-plus.js', 'vm-kalk.js', 'vm-sw.js', 'vm.webmanifest', 'vm-icon.svg', 'vm-icon-180.png', 'vm-icon-192.png', 'vm-icon-512.png', 'vm-icon-maskable-512.png'];
-const NET_WAIT = 3000; // so lange auf das Netz warten, wenn eine gespeicherte Fassung da ist
+const NET_WAIT = 1500; // so lange auf das Netz warten (ganze Datei), wenn eine gespeicherte Fassung da ist
 
 // Eigene Dateien ohne ?v=… ablegen, damit immer genau eine (die neueste) Fassung im Speicher liegt.
 function ownKey(url) {
@@ -56,7 +56,7 @@ self.addEventListener('fetch', e => {
   const own = url.origin === location.origin && url.pathname.startsWith(new URL('./', location.href).pathname);
   const lib = LIBS.includes(url.hostname);
   if (!own && !lib) return; // GitHub-API, Kartenkacheln, Ortssuche: nicht zwischenspeichern
-  e.respondWith(own ? fromOwn(req) : fromLib(req));
+  e.respondWith(own ? fromOwn(req, e) : fromLib(req));
 });
 
 async function fromLib(req) {
@@ -68,21 +68,37 @@ async function fromLib(req) {
   return res;
 }
 
-async function fromOwn(req) {
+// Schlechtes Netz (Fitnessstudio, Zug): Sobald eine Datei zu lange braucht, kommt für eine Weile alles sofort aus
+// dem Zwischenspeicher. So passen die Dateien eines Starts zusammen und niemand wartet vor einem schwarzen Bildschirm.
+const SLOW_FOR = 60000;
+let slowUntil = 0;
+
+async function fromOwn(req, e) {
   const cache = await caches.open(CACHE);
   const key = ownKey(req.url);
-  // Beim Server nachfragen statt den Browser-Zwischenspeicher zu nehmen (GitHub Pages erlaubt dort 10 Minuten),
-  // sonst kommt ein Update erst verspätet an. Unverändertes wird mit „nicht geändert“ beantwortet und kostet kaum etwas.
-  const net = fetch(req.mode === 'navigate' ? req.url : req, { cache: 'no-cache' }).then(res => {
-    if (res.ok) cache.put(key, res.clone());
-    return res;
-  });
   let hit = await cache.match(key);
   if (!hit && req.mode === 'navigate') hit = await cache.match(ownKey('index.html'));
+  // Beim Server nachfragen statt den Browser-Zwischenspeicher zu nehmen (GitHub Pages erlaubt dort 10 Minuten),
+  // sonst kommt ein Update erst verspätet an. Unverändertes wird mit „nicht geändert“ beantwortet und kostet kaum etwas.
+  // Wichtig: erst die GANZE Datei laden, dann entscheiden. Bei schlechtem Netz kommt die Antwort oft schnell an,
+  // der Inhalt tröpfelt danach aber minutenlang – darauf darf die App nicht warten.
+  const ctl = new AbortController();
+  const stop = setTimeout(() => ctl.abort(), 120000);
+  const net = fetch(req.mode === 'navigate' ? req.url : req, { cache: 'no-cache', signal: ctl.signal }).then(async res => {
+    if (!res.ok) return res;
+    const body = await res.arrayBuffer();
+    const full = new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    await cache.put(key, full.clone());
+    return full;
+  }).finally(() => clearTimeout(stop));
   if (!hit) return net;
-  // Gespeicherte Fassung vorhanden: Netz nur kurz abwarten (langsames oder kaputtes WLAN im Flugzeug)
-  const res = await Promise.race([net.catch(() => null), new Promise(r => setTimeout(() => r(null), NET_WAIT))]);
-  return res && res.ok ? res : hit;
+  // Im Hintergrund weiterladen, damit das Update beim nächsten Start da ist
+  e.waitUntil(net.catch(() => {}));
+  if (Date.now() < slowUntil) return hit;
+  // Gespeicherte Fassung vorhanden: Netz nur kurz abwarten
+  const res = await Promise.race([net.catch(() => null), new Promise(r => setTimeout(() => r('slow'), NET_WAIT))]);
+  if (res === 'slow' || !res) { slowUntil = Date.now() + SLOW_FOR; return hit; }
+  return res.ok ? res : hit;
 }
 
 // Mitteilungen: tägliche Erinnerung (verschlüsselt vom Zeitplan im Daten-Repo) und neue Bankbuchungen für die
