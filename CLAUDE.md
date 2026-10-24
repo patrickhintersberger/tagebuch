@@ -1,6 +1,6 @@
 # Daily / Tagebuch
 
-Persönliche PWA (Vanilla-JS, kein Build): Tagebuch im Diarium-Stil, Gewohnheiten, Checklisten, Finanzen (inkl. Monatsplanung), Länderzähler; die Reisekarte (`../Google Maps`) ist unter `/reisekarte/` eingebunden. Lokale Notizen zur Bedienung: `README.md`.
+Persönliche PWA (Vanilla-JS, kein Build): Tagebuch im Diarium-Stil, Gewohnheiten, Checklisten, Länderzähler; Finanzen (inkl. Monatsplanung) seit 24.10.2026 nur noch als eigene App `finanzen.html` (`finanzen.js` + `fin-app.js`, gleiche Daten, Push bei neuen Bankbuchungen vom CRM); die Reisekarte (`../Google Maps`) ist unter `/reisekarte/` eingebunden. Lokale Notizen zur Bedienung: `README.md`.
 
 ## Wo es läuft (zwei Versionen)
 - Branch `server` (aktuell ausgecheckt, Hauptversion): https://crm.mountainmediaonline.de/daily/, liefert der Container mm-mcp aus; Login mit CRM-Zugang; Sync gegen die Sync-API (`/store/…`) des eigenen Servers.
