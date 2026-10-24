@@ -1061,6 +1061,15 @@
     return sum;
   }
 
+  // Vertrag je Kredit (z. B. Google-Drive-Link), nach Name: fmeta {id: 'ld-<Name>', type: 'loandoc', name, url}
+  const loanDoc = name => (S.fmeta.find(m => m.type === 'loandoc' && m.name === name && m.url) || {}).url || '';
+  function docChips(name) {
+    const url = loanDoc(name);
+    if (ui.docOpen === name) return `<form class="fin-split" data-fin-form="loandoc" data-name="${esc(name)}"><input name="url" type="url" inputmode="url" placeholder="Link zum Vertrag, z. B. https://drive.google.com/…" value="${esc(url)}" style="flex:1 1 260px"><button class="btn small">Speichern</button>${url ? '<button type="button" class="btn ghost small" data-fin="doc-del">Link entfernen</button>' : ''}<button type="button" class="btn ghost small" data-fin="doc-close">Abbrechen</button></form>`;
+    return url ? `<a class="chip fin-doc" href="${esc(url)}" target="_blank" rel="noopener">${ms('description')} Vertrag öffnen</a><button class="chip" data-fin="doc-open" data-name="${esc(name)}">Link ändern</button>`
+      : `<button class="chip" data-fin="doc-open" data-name="${esc(name)}">${ms('link')} Vertrag verlinken</button>`;
+  }
+
   // ---------- Kredite (eigener Bereich) ----------
   // Kredite mit Tilgungsplan, dazu Kredite ohne Plan (Kreditkonten aus Finanzguru, negative Sachwerte) mit „Plan anlegen“.
   function loansView(w) {
@@ -1091,22 +1100,23 @@
       </section>
       ${now.map(({ l, r, next }) => { const end = loanEnd(l), zl = loanInterestLeft(l);
         return `<section class="set fin-loan">
-          <header class="fin-loan-head"><div><h3>${esc(l.name)}</h3><small>${pct(l.rate)} % Zinsen · Rate ${eur(l.payment)} am ${l.day || +l.start.slice(8, 10)}. · Stand ${fmt(r.date)}</small></div><b class="neg">${eur(-r.bal)}</b></header>
+          <header class="fin-loan-head"><div><h3>${esc(l.name)}</h3><small>${pct(l.rate)} % Sollzins${l.eff ? ` (${pct(l.eff)} % effektiv)` : ''} · Rate ${eur(l.payment)} am ${l.day || +l.start.slice(8, 10)}. · Stand ${fmt(r.date)}</small></div><b class="neg">${eur(-r.bal)}</b></header>
           <div class="fin-loan-facts"><span>${end ? `Abbezahlt <b>${mon(end)}</b>` : '<b class="neg">Rate deckt die Zinsen nicht</b>'}</span>${zl != null ? `<span>Zinsen bis dahin <b>${eur(zl)}</b></span>` : ''}${next[0] ? `<span>Nächste Rate ${fmt(next[0].date)}: <b>${eur(next[0].zins)}</b> Zinsen, <b>${eur(next[0].tilg)}</b> Tilgung</span>` : ''}</div>
           ${next.length ? `<details><summary>Zahlungsplan nächste ${next.length} Monate</summary><div class="ct-table fin-table"><table><thead><tr><th>Datum</th><th>Zinsen</th><th>Tilgung</th><th>Restschuld danach</th></tr></thead><tbody>
             ${next.map(x => `<tr><th>${fmt(x.date)}</th><td>${eur(x.zins)}</td><td>${eur(x.tilg)}</td><td>${eur(-x.bal)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
-          <div class="row-btns left"><button class="chip" data-fin="loan-edit" data-id="${esc(l.id)}">Ändern / Sondertilgung</button><button class="chip" data-fin="loan-del" data-id="${esc(l.id)}">Plan löschen</button></div>
+          <div class="row-btns left">${docChips(l.name)}<button class="chip" data-fin="loan-edit" data-id="${esc(l.id)}">Ändern / Sondertilgung</button><button class="chip" data-fin="loan-del" data-id="${esc(l.id)}">Plan löschen</button></div>
         </section>`; }).join('')}
       ${without.length ? `<section class="set"><h3>Ohne Tilgungsplan</h3><p class="hint">Diese Kredite stehen mit dem letzten bekannten Wert drin (Finanzguru-Datei oder von Hand). Mit einem Plan rechnet die App sie jeden Monat selbst weiter.</p>
-        ${without.map(x => `<div class="ms-row"><span>${esc(x.name)}<small>${x.acc ? 'Kreditkonto' : 'von Hand'} · Stand ${fmt(x.date)}</small></span><b class="neg">${eur(-x.bal)}</b><button class="chip" data-fin="loan-new" data-name="${esc(x.name)}" data-v="${x.bal}">Plan anlegen</button></div>`).join('')}</section>` : ''}
+        ${without.map(x => `<div class="ms-row"><span>${esc(x.name)}<small>${x.acc ? 'Kreditkonto' : 'von Hand'} · Stand ${fmt(x.date)}</small></span><b class="neg">${eur(-x.bal)}</b><button class="chip" data-fin="loan-new" data-name="${esc(x.name)}" data-v="${x.bal}">Plan anlegen</button></div><div class="row-btns left fin-doc-row">${docChips(x.name)}</div>`).join('')}</section>` : ''}
       <section class="set" id="fin-loan-form"><h3>${edit ? `„${esc(edit.name)}“ ändern` : 'Neuer Tilgungsplan'}</h3>
-        <p class="hint">Restschuld, Zinssatz und Monatsrate eintragen. Ab dem Datum zieht die App an jedem Abbuchungstag die Tilgung ab. Nach einer Sondertilgung hier die neue Restschuld mit heutigem Datum eintragen.</p>
+        <p class="hint">Restschuld, Sollzins und Monatsrate eintragen (alles steht im Vertrag bzw. auf dem Kontoauszug). Gerechnet wird mit dem Sollzins: Monatszinsen = Restschuld × Sollzins ÷ 12, der Rest der Rate ist Tilgung – so rechnet auch die Bank. Den effektiven Jahreszins kannst du zur Info dazuschreiben; er ist etwas höher, weil er die monatliche Verzinsung und Gebühren enthält. Ab dem Datum zieht die App an jedem Abbuchungstag die Tilgung ab. Nach einer Sondertilgung hier die neue Restschuld mit heutigem Datum eintragen.</p>
         <form class="fin-split" data-fin-form="loan"${edit ? ` data-id="${esc(edit.id)}"` : ''}>
           <datalist id="fin-loan-names">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
           <input name="name" list="fin-loan-names" placeholder="Name, z. B. Kredit Wohnung" value="${esc(v.name)}" required>
           <input name="principal" inputmode="decimal" placeholder="Restschuld" value="${v.principal ? de(edit ? (loanAt(edit, todayISO()) || { bal: edit.principal }).bal : v.principal) : ''}" required>
           <span>am</span><input name="start" type="date" value="${esc(edit ? todayISO() : v.start)}" required>
-          <input name="rate" inputmode="decimal" placeholder="Zins % p. a." value="${v.rate !== '' ? pct(v.rate) : ''}" required>
+          <input name="rate" inputmode="decimal" placeholder="Sollzins % p. a." title="Sollzins (gebundener Sollzins / Nominalzins) laut Vertrag – damit rechnet die Bank die Monatszinsen" value="${v.rate !== '' ? pct(v.rate) : ''}" required>
+          <input name="eff" inputmode="decimal" placeholder="Effektivzins % (optional)" title="Effektiver Jahreszins laut Vertrag – nur zur Info, gerechnet wird mit dem Sollzins" value="${v.eff ? pct(v.eff) : ''}">
           <input name="payment" inputmode="decimal" placeholder="Monatsrate" value="${v.payment ? de(v.payment) : ''}" required>
           <input name="day" inputmode="numeric" placeholder="Abbuchungstag" value="${v.day || ''}">
           <button class="btn small">${edit ? 'Speichern' : 'Plan anlegen'}</button>${edit || ui.loanNew ? '<button type="button" class="btn ghost small" data-fin="loan-cancel">Abbrechen</button>' : ''}
@@ -1568,6 +1578,9 @@
     else if (a === 'loan-toggle') ui.loanOpen = !b.closest('details').open;
     else if (a === 'loan-edit') { ui.loanEdit = b.dataset.id; ui.loanNew = null; rerender(); const f = document.getElementById('fin-loan-form'); if (f) f.scrollIntoView({ behavior: 'smooth' }); }
     else if (a === 'loan-new') { ui.loanEdit = null; ui.loanNew = { name: b.dataset.name, principal: +b.dataset.v }; rerender(); const f = document.getElementById('fin-loan-form'); if (f) { f.scrollIntoView({ behavior: 'smooth' }); const r = f.querySelector('[name="rate"]'); if (r) r.focus(); } }
+    else if (a === 'doc-open') { ui.docOpen = b.dataset.name; rerender(); const f = document.querySelector('[data-fin-form="loandoc"] input'); if (f) f.focus(); }
+    else if (a === 'doc-close') { ui.docOpen = null; rerender(); }
+    else if (a === 'doc-del') { const n = b.closest('form').dataset.name; ui.docOpen = null; ui.msg = `Vertragslink bei „${n}“ entfernt.`; S.deleteFmeta(`ld-${n}`); }
     else if (a === 'loan-cancel') { ui.loanEdit = null; ui.loanNew = null; rerender(); }
     else if (a === 'loan-del') { const l = loanEntries().find(x => x.id === b.dataset.id); if (l && confirm(`Tilgungsplan „${l.name}“ löschen? Der Kredit zählt dann wieder mit dem letzten Wert von Hand.`)) { ui.msg = `Tilgungsplan „${l.name}“ gelöscht.`; S.deleteFmeta(l.id); } }
     else if (a === 'split-del' || a === 'repay-del') {
@@ -1753,17 +1766,27 @@
     } else if (a === 'asset-del') { ui.assetsOpen = true; S.deleteFmeta(b.dataset.id); }
   });
   document.addEventListener('submit', ev => {
+    const f = ev.target.closest && ev.target.closest('[data-fin-form="loandoc"]');
+    if (!f) return;
+    ev.preventDefault();
+    const url = f.url.value.trim(), name = f.dataset.name;
+    if (!/^https:\/\//i.test(url)) { ui.msg = 'Bitte einen vollständigen Link eintragen, der mit https:// beginnt (in Google Drive: Teilen → Link kopieren).'; rerender(); return; }
+    ui.docOpen = null; ui.msg = `Vertrag bei „${name}“ verlinkt.`;
+    S.saveFmeta({ id: `ld-${name}`, type: 'loandoc', name, url });
+  });
+  document.addEventListener('submit', ev => {
     const f = ev.target.closest && ev.target.closest('[data-fin-form="loan"]');
     if (!f) return;
     ev.preventDefault();
     const principal = Math.abs(parseEuro(f.principal.value) || 0), payment = Math.abs(parseEuro(f.payment.value) || 0);
+    const eff = parseFloat(String(f.eff.value).replace(',', '.'));
     const rate = parseFloat(String(f.rate.value).replace(',', '.')), day = Math.min(31, Math.max(0, parseInt(f.day.value, 10) || 0));
     const name = f.name.value.trim();
-    if (!name || !principal || !payment || !Number.isFinite(rate) || rate < 0 || rate > 30 || !f.start.value) { ui.msg = 'Bitte Name, Restschuld, Datum, Zinssatz (z. B. 3,1) und Monatsrate eintragen.'; rerender(); return; }
+    if (!name || !principal || !payment || !Number.isFinite(rate) || rate < 0 || rate > 30 || !f.start.value) { ui.msg = 'Bitte Name, Restschuld, Datum, Sollzins (z. B. 3,1) und Monatsrate eintragen.'; rerender(); return; }
     const old = f.dataset.id ? loanEntries().find(l => l.id === f.dataset.id) : loanEntries().find(l => l.name === name);
     ui.loanEdit = null; ui.loanNew = null; ui.loanOpen = true;
     ui.msg = `Tilgungsplan „${name}“ gespeichert – die Restschuld rechnet sich ab jetzt jeden Monat selbst weiter.`;
-    S.saveFmeta({ ...(old || {}), type: 'loan', name, principal, start: f.start.value, rate, payment, ...(day ? { day } : { day: undefined }) });
+    S.saveFmeta({ ...(old || {}), type: 'loan', name, principal, start: f.start.value, rate, eff: Number.isFinite(eff) && eff > 0 && eff <= 30 ? eff : undefined, payment, ...(day ? { day } : { day: undefined }) });
   });
   document.addEventListener('submit', ev => {
     const f = ev.target.closest && ev.target.closest('[data-fin-form="split"], [data-fin-form="repay"]');
