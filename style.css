@@ -1233,3 +1233,10 @@ img.missing { opacity: .35; }
 .vm-res-bad { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 .vm-reserve-form { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 10px; }
 .vm-reserve-form input { width: 90px; }
+.vm-reserve > summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; list-style: none; }
+.vm-reserve > summary::-webkit-details-marker { display: none; }
+.vm-reserve > summary h3 { margin: 0; }
+.vm-reserve[open] > summary { margin-bottom: 8px; }
+.vm-resv-badge .ms { font-size: 28px; color: var(--ink-3); }
+.vm-resv-badge.ok .ms { color: var(--ok); font-variation-settings: 'FILL' 1, 'wght' 500, 'GRAD' 0, 'opsz' 24; }
+.vm-resv-badge.bad .ms { color: var(--danger); }

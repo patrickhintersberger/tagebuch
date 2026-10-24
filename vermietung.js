@@ -401,7 +401,9 @@
     const verdict = !have ? '<p class="hint">Trag unten ein, wie viel du im Monat zurücklegst, dann siehst du, ob es reicht.</p>'
       : diff >= 0 ? `<p class="vm-res-ok">${ms('check_circle')} Reicht: Du legst ${eur(diff)} im Monat mehr zurück als empfohlen.</p>`
         : `<p class="vm-res-bad">${ms('warning')} Zu wenig: Es fehlen ${eur(-diff)} im Monat (${eur(-diff * 12)} im Jahr) zur Empfehlung.</p>`;
-    return `<section class="set vm-reserve"><h3>${ms('savings')} Rücklagen – reicht das?</h3>
+    // eingeklappt: nur Titel und rechts ein Haken (reicht) bzw. Warnzeichen (zu wenig); Zustand merkt sich ui.resvOpen
+    const badge = !have ? `<span class="vm-resv-badge">${ms('help')}</span>` : diff >= 0 ? `<span class="vm-resv-badge ok" title="Reicht">${ms('check_circle')}</span>` : `<span class="vm-resv-badge bad" title="Zu wenig">${ms('warning')}</span>`;
+    return `<details class="set vm-reserve"${ui.resvOpen ? ' open' : ''}><summary data-vm="resv-toggle"><h3>${ms('savings')} Rücklagen – reicht das?</h3>${badge}</summary>
       ${rows.map(r => `<h4 class="vm-h4">${esc(r.o.name)}</h4>
         ${line(`Mietausfall ${pctTxt(aus)} von ${eur(r.w)} Warmmiete`, r.a)}
         ${r.o.area ? line(`Instandhaltung ${num(r.o.area)} m² × ${eur(ih)} im Jahr ÷ 12`, r.i) : '<p class="hint">Wohnfläche fehlt – unter „Ändern“ bei der Immobilie eintragen, sonst fehlt die Instandhaltung.</p>'}
@@ -416,7 +418,7 @@
         <label>Mietausfall <input name="aus" inputmode="decimal" value="${esc(String(aus).replace('.', ','))}"> %</label>
         <label>Instandhaltung <input name="ih" inputmode="decimal" value="${de(ih)}"> € je m² und Jahr</label>
         <button class="btn ghost small">Übernehmen</button></form>
-      <p class="hint">Faustregeln wie bei Immocation: 2–4 % Mietausfall, 7–15 € je m² und Jahr Instandhaltung (ältere Häuser eher mehr). Keine Steuer- oder Finanzberatung.</p></section>`;
+      <p class="hint">Faustregeln wie bei Immocation: 2–4 % Mietausfall, 7–15 € je m² und Jahr Instandhaltung (ältere Häuser eher mehr). Keine Steuer- oder Finanzberatung.</p></details>`;
   }
 
   // ---------- Übersicht ----------
@@ -806,6 +808,7 @@
     if (!a || b.tagName === 'INPUT') return;
     if (a === 'calc-deep') { b.blur(); window.TB_VM_KALK.prefill(calcData()); go('kalkulation'); return; }
     if (a === 'sub') { ui.sub = b.dataset.s; lsSet('vm-sub', ui.sub); ui.costEdit = null; rerender(); }
+    else if (a === 'resv-toggle') ui.resvOpen = !b.closest('details').open; // Rücklagen-Kasten auf/zu (bleibt beim Neuzeichnen)
     else if (a === 'fold') { ui.fold.has(id) ? ui.fold.delete(id) : ui.fold.add(id); lsSet('vm-fold', [...ui.fold].join(',')); rerender(); }
     else if (a === 'go-obj') { if (b.dataset.s) { ui.sub = b.dataset.s; lsSet('vm-sub', ui.sub); } go('objekt', id); }
     else if (a === 'pay-year') { ui.payYear = +b.dataset.y; rerender(); }
