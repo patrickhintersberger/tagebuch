@@ -375,6 +375,50 @@
       <div class="row-btns left"><button class="btn small">Speichern</button><button type="button" class="btn ghost small" data-vm="form-close">Abbrechen</button></div></form>`;
   }
 
+  // ---------- Rücklagen: reicht, was du zurücklegst? ----------
+  // Empfehlung wie im Immocation-Cockpit: kalkulatorischer Mietausfall (Standard 3 % der Warmmiete) plus eigene
+  // Instandhaltungsrücklage (Standard 10 € je m² Wohnfläche und Jahr). Ist = monatliche Rücklage aus vm-settings
+  // (reserve, Cent), dazu der Stand eines Rücklagen-Kontos aus den Finanzen (Kontoname mit „Rücklage“), falls vorhanden.
+  function reserveHtml(all) {
+    if (!all.length) return '';
+    const st = settings(), iso = todayISO();
+    const aus = st.resAusfall == null ? 3 : +st.resAusfall, ih = st.resIh == null ? 1000 : +st.resIh;
+    const rows = all.map(o => {
+      const w = current(o).reduce((s2, t) => s2 + warm(stepAt(t, iso) || steps(t)[0]), 0);
+      const a = Math.round(w * aus / 100), i = Math.round((+o.area || 0) * ih / 12);
+      const weg = costs(o.id).some(c => /hausgeld/i.test(c.name || ''));
+      return { o, w, a, i, sum: a + i, weg };
+    });
+    const need = rows.reduce((s2, r) => s2 + r.sum, 0), have = st.reserve || 0, diff = have - need;
+    let acc = null;
+    try {
+      const bal = F._test.balancesAt(F._test.balanceIndex(bank()), iso);
+      const n = Object.keys(bal).find(k => /r(ü|ue)cklage/i.test(k) && /immo/i.test(k)) || Object.keys(bal).find(k => /r(ü|ue)cklage/i.test(k));
+      if (n) acc = { name: n, bal: bal[n].bal };
+    } catch { /* ohne Finanzdaten */ }
+    const line = (label, v, cls = '') => `<div class="ms-row ${cls}"><span>${label}</span><b class="${v < 0 ? 'neg' : ''}">${eur(v)}</b></div>`;
+    const de = c => (c / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const verdict = !have ? '<p class="hint">Trag unten ein, wie viel du im Monat zurücklegst, dann siehst du, ob es reicht.</p>'
+      : diff >= 0 ? `<p class="vm-res-ok">${ms('check_circle')} Reicht: Du legst ${eur(diff)} im Monat mehr zurück als empfohlen.</p>`
+        : `<p class="vm-res-bad">${ms('warning')} Zu wenig: Es fehlen ${eur(-diff)} im Monat (${eur(-diff * 12)} im Jahr) zur Empfehlung.</p>`;
+    return `<section class="set vm-reserve"><h3>${ms('savings')} Rücklagen – reicht das?</h3>
+      ${rows.map(r => `<h4 class="vm-h4">${esc(r.o.name)}</h4>
+        ${line(`Mietausfall ${pctTxt(aus)} von ${eur(r.w)} Warmmiete`, r.a)}
+        ${r.o.area ? line(`Instandhaltung ${num(r.o.area)} m² × ${eur(ih)} im Jahr ÷ 12`, r.i) : '<p class="hint">Wohnfläche fehlt – unter „Ändern“ bei der Immobilie eintragen, sonst fehlt die Instandhaltung.</p>'}
+        ${r.weg ? '<p class="hint">Im Hausgeld steckt schon die WEG-Rücklage für das Gemeinschaftseigentum (Dach, Fassade, Treppenhaus). Die eigene Rücklage hier ist für deine Wohnung selbst: Bad, Küche, Böden, Türen, Leerstand.</p>' : ''}`).join('')}
+      ${line('Empfohlen im Monat', need, 'tot')}
+      ${line('Du legst zurück', have)}
+      ${have ? line(diff >= 0 ? 'Mehr als empfohlen' : 'Fehlt im Monat', diff, 'tot') : ''}
+      ${verdict}
+      ${acc ? `<p class="hint">Stand ${esc(acc.name)}: <b>${eur(acc.bal)}</b>${need ? ` – das reicht für ${num(Math.round(acc.bal / need * 10) / 10)} Monate der empfohlenen Rücklage.` : ''}</p>` : ''}
+      <form class="vm-taxrate vm-reserve-form" data-vm-form="reserve">
+        <label>Du legst im Monat zurück <input name="reserve" inputmode="decimal" value="${have ? de(have) : ''}" placeholder="z. B. 240,00"> €</label>
+        <label>Mietausfall <input name="aus" inputmode="decimal" value="${esc(String(aus).replace('.', ','))}"> %</label>
+        <label>Instandhaltung <input name="ih" inputmode="decimal" value="${de(ih)}"> € je m² und Jahr</label>
+        <button class="btn ghost small">Übernehmen</button></form>
+      <p class="hint">Faustregeln wie bei Immocation: 2–4 % Mietausfall, 7–15 € je m² und Jahr Instandhaltung (ältere Häuser eher mehr). Keine Steuer- oder Finanzberatung.</p></section>`;
+  }
+
   // ---------- Übersicht ----------
   function overview() {
     const all = objs();
@@ -429,6 +473,7 @@
     return `${kpis}
       ${all.length ? '' : `<section class="set"><h3>Los geht's</h3><p class="hint">Lege zuerst deine Immobilien an (z. B. „Haus Hermann-Löns-Straße“ und „Wohnung“), dann je einen Mieter mit Kaltmiete und Nebenkosten-Vorauszahlung. Die Mieteingänge findet die App danach selbst in deinen Bankbuchungen.</p></section>`}
       ${all.map(objHtml).join('')}
+      ${reserveHtml(all)}
       ${f.kind === 'obj' && !f.id ? objForm(null) : `<div class="row-btns left"><button class="btn small" data-vm="obj-new">${ms('add')} Immobilie anlegen</button></div>`}`;
   }
 
@@ -880,6 +925,11 @@
       const r = Number(v('rate').replace(',', '.').replace('%', ''));
       if (!Number.isFinite(r) || r < 0 || r > 60) { toast('Bitte einen Steuersatz zwischen 0 und 60 % eintragen.'); return; }
       save({ ...settings(), id: 'vm-settings', type: 'rset', taxRate: r }); toast(`Steuersatz ${pctTxt(r)} übernommen.`);
+    } else if (kind === 'reserve') {
+      const r = parseEuro(v('reserve')), a = Number(v('aus').replace(',', '.').replace('%', '')), i = parseEuro(v('ih'));
+      if (!Number.isFinite(a) || a < 0 || a > 20 || i == null || i < 0) { toast('Bitte Mietausfall (z. B. 3) und Instandhaltung je m² (z. B. 10) eintragen.'); return; }
+      save({ ...settings(), id: 'vm-settings', type: 'rset', reserve: Math.abs(r || 0), resAusfall: a, resIh: Math.abs(i) });
+      toast(r ? `Rücklage ${eur(Math.abs(r))} im Monat übernommen.` : 'Übernommen.');
     } else if (kind === 'cost-q') { ui.costQ = v('q'); rerender(); }
     else if (kind === 'settings') {
       const o = obj(id); if (!o) return;
