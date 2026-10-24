@@ -3,7 +3,7 @@
 // den Bankbuchungen, umlagefähige Kosten je Jahr (auch aus Bankbuchungen) mit Umlageschlüssel, Prognose der Vorauszahlung
 // und die Nebenkostenabrechnung als Druckansicht (PDF über „Drucken“).
 // Daten in fmeta (alle Beträge in Cent, synchronisiert wie die übrigen Finanz-Einstellungen):
-//   {type: 'robj', name, addr, area (m² gesamt), units, persons, loans: [IDs der Kredite aus der Finanzen-App], afa (Cent/Jahr)}                       Immobilie
+//   {type: 'robj', name, addr, area (m² gesamt), units, persons, loans: [IDs der Kredite aus der Finanzen-App], afa (Cent/Jahr), asset (Name des Sachwerts in der Finanzen-App)}                       Immobilie
 //   {type: 'rten', obj, name, addr, persons, area, start, end, match, doc (Link zum Mietvertrag), steps: [{from, cold, nk}], tx: [Buchungs-IDs], notx: [...]}
 //   {type: 'rcost', obj, year, name, amount (pro Jahr), per, raw, key, umlage, pct (davon umlagefähig, %), tx: [...], note, est}
 //   {id: 'vm-settings', type: 'rset', landlord, laddr, iban, place, days, taxRate}             Absender der Abrechnung
@@ -175,14 +175,30 @@
     const vv = rent - cost - zins - afa;
     const rate = taxRate();
     const tax = Math.round(vv * rate / 100);
-    return { rent, cost, loans, zins, tilg, result, profit: result + tilg, afa, vv, rate, tax, after: result - tax };
+    // Vermögenswert (Finanzen-App, Bereich Vermögen: fmeta 'asset', letzter Wert bis heute) gegen Restschuld der Kredite
+    const value = o.asset ? assetValue(o.asset) : null;
+    const debt = loans.reduce((s2, x) => s2 + x.bal, 0);
+    return { rent, cost, loans, zins, tilg, result, profit: result + tilg, afa, vv, rate, tax, after: result - tax, value, debt };
+  }
+  const assetNames = () => [...new Set(S.fmeta.filter(m => m.type === 'asset' && m.name && (m.amount || 0) > 0).map(m => m.name))].sort();
+  function assetValue(name) {
+    const iso = todayISO();
+    const l = S.fmeta.filter(m => m.type === 'asset' && m.name === name && m.date && m.date <= iso).sort((a, b) => a.date.localeCompare(b.date) || (a.updatedAt || 0) - (b.updatedAt || 0));
+    return l.length ? l[l.length - 1].amount || 0 : null;
   }
   const taxRate = () => { const r = settings().taxRate; return r == null || r === '' ? 42 : +r; };
   function resultHtml(o) {
     const r = monthResult(o);
     const line = (label, v, cls = '') => `<div class="ms-row ${cls}"><span>${label}</span><b class="${v < 0 ? 'neg' : ''}">${eur(v)}</b></div>`;
     const sg = v => `${v >= 0 ? '+' : ''}${eur(v)}`;
-    return `<details class="vm-result"${ui.resOpen.has(o.id) ? ' open' : ''} data-id="${esc(o.id)}"><summary><span>Am Monatsende</span><b class="${r.result < 0 ? 'neg' : 'pos'}">${sg(r.result)}</b><small>nach Steuern ≈ ${sg(r.after)} · ohne Tilgung ${sg(r.profit)}</small></summary>
+    return `<details class="vm-result"${ui.resOpen.has(o.id) ? ' open' : ''} data-id="${esc(o.id)}"><summary>
+        <span class="vm-res-n"><small>Am Monatsende</small><b class="${r.result < 0 ? 'neg' : 'pos'}">${sg(r.result)}</b></span>
+        <span class="vm-res-n"><small>nach Steuern ≈</small><b class="${r.after < 0 ? 'neg' : 'pos'}">${sg(r.after)}</b></span>
+        <span class="vm-res-n"><small>ohne Tilgung</small><b class="${r.profit < 0 ? 'neg' : 'pos'}">${sg(r.profit)}</b></span>
+        <span class="vm-res-more">${ms('expand_more')}<span>Details</span></span>
+        ${r.value != null ? `<span class="vm-res-eq">Wert ${eur(r.value)} · Kredite ${eur(-r.debt)} · <b>Eigenkapital ${eur(r.value - r.debt)}</b>${r.value ? ` (${Math.round((r.value - r.debt) / r.value * 100)} %)` : ''}</span>`
+          : `<span class="vm-res-eq">Vermögenswert noch nicht verknüpft – unter „Ändern“ auswählen.</span>`}</summary>
+      <div class="vm-res-body">
       ${line('Warmmiete', r.rent)}
       ${line('Kosten der Immobilie (alle, ÷ 12)', -r.cost)}
       ${r.loans.map(x => line(`${esc(x.l.name)}: Zinsen`, -x.zins) + line(`${esc(x.l.name)}: Tilgung`, -x.tilg)).join('') || `<p class="hint">Kein Kredit verknüpft – unter „Ändern“ den Kredit aus der Finanzen-App auswählen.</p>`}
@@ -193,9 +209,8 @@
       ${line(r.tax >= 0 ? `Steuer darauf (${pctTxt(r.rate)})` : `Steuerersparnis (${pctTxt(r.rate)})`, -r.tax)}
       ${line('Bleibt nach Steuern ungefähr', r.after, 'tot')}
       <form class="vm-taxrate" data-vm-form="taxrate"><label>Dein Steuersatz <input name="rate" inputmode="decimal" value="${esc(String(r.rate).replace('.', ','))}"> %</label><button class="btn ghost small">Übernehmen</button></form>
-      <p class="hint">Nur ein grober Rahmen, keine Steuerberatung: Zinsen und alle Kosten sind bei vermieteten Immobilien absetzbar, die Tilgung nicht. ${r.afa ? '' : 'Die Abschreibung (meist 2 % vom Gebäudewert pro Jahr, ohne Grundstück) senkt die Steuer zusätzlich – unter „Ändern“ bei der Immobilie eintragen. '}Ist das Ergebnis negativ, sparst du die Steuer bei deinem übrigen Einkommen.</p>
-      ${r.tilg ? `<p class="hint">Die Tilgung (${eur(r.tilg)}) ist kein Verlust, sondern baut Vermögen auf. Ohne Tilgung bleiben vor Steuern ${eur(r.profit)} im Monat.</p>` : ''}
-      <p class="hint">Kosten: neuester Jahreswert je Kostenart unter „Kosten“, auch die nicht umlagefähigen. Zinsen nach Restschuld heute.</p>
+      <p class="hint">Grober Rahmen, keine Steuerberatung. Absetzbar: Kosten und Zinsen, nicht die Tilgung (die baut Vermögen auf).${r.afa ? '' : ' Abschreibung (AfA) fehlt noch – unter „Ändern“ eintragen.'}</p>
+      </div>
     </details>`;
   }
 
@@ -305,6 +320,7 @@
         <label>Wohnfläche gesamt (m²)<input name="area" inputmode="decimal" placeholder="nur bei mehreren Mietern nötig" value="${v.area ? esc(String(v.area).replace('.', ',')) : ''}"></label>
         <label>Einheiten<input name="units" inputmode="numeric" placeholder="1" value="${esc(v.units || '')}"></label>
         <label>Personen gesamt<input name="persons" inputmode="numeric" placeholder="nur bei mehreren Mietern nötig" value="${esc(v.persons || '')}"></label>
+        <label>Vermögenswert (aus Finanzen → Vermögen)<select name="asset"><option value="">– keiner –</option>${assetNames().map(n => `<option value="${esc(n)}"${v.asset === n ? ' selected' : ''}>${esc(n)} (${eur(assetValue(n))})</option>`).join('')}</select></label>
         <label>Abschreibung (AfA) pro Jahr<input name="afa" inputmode="decimal" placeholder="z. B. 2 % vom Gebäudewert" value="${de(v.afa)}"></label>
         <div class="wide vm-loans"><span>Kredit(e) dieser Immobilie (aus der Finanzen-App, Bereich Kredite)</span>
           ${loansAll().map(l => `<label class="vm-check"><input type="checkbox" name="loan" value="${esc(l.id)}"${(v.loans || []).includes(l.id) ? ' checked' : ''}> ${esc(l.name)} <small>Rate ${eur(l.payment)}</small></label>`).join('') || '<small>Noch keine Kredite mit Tilgungsplan in der Finanzen-App.</small>'}</div>
@@ -609,6 +625,7 @@
   }
 
   function go(p, oid) {
+    ui.resOpen.clear(); // Monatsergebnis startet wieder zugeklappt
     part = p; lsSet('vm-part', p); ui.form = null; ui.print = null; ui.costEdit = null;
     if (oid) { ui.obj = oid; lsSet('vm-obj', oid); }
     const h = p === 'objekt' ? '#objekt-' + ui.obj : '#' + p;
@@ -722,7 +739,7 @@
     const kind = f.dataset.vmForm, id = f.dataset.id;
     if (kind === 'obj') {
       const old = id ? obj(id) : null;
-      const o = save({ ...(old || { type: 'robj' }), name: v('name'), addr: v('addr'), area: parseNum(v('area')), units: parseNum(v('units')), persons: parseNum(v('persons')), loans: [...f.querySelectorAll('[name="loan"]:checked')].map(x => x.value), afa: parseEuro(v('afa')) || 0 });
+      const o = save({ ...(old || { type: 'robj' }), name: v('name'), addr: v('addr'), area: parseNum(v('area')), units: parseNum(v('units')), persons: parseNum(v('persons')), loans: [...f.querySelectorAll('[name="loan"]:checked')].map(x => x.value), afa: parseEuro(v('afa')) || 0, asset: v('asset') });
       ui.obj = o.id; lsSet('vm-obj', o.id); ui.form = null; toast('Immobilie gespeichert.');
     } else if (kind === 'ten') {
       const old = id ? ten(id) : null;
