@@ -887,13 +887,31 @@
     </details>`;
   }
 
+  // Geteilte Ausgaben (wie „Split“ bei Finanzguru): an der Buchung split: [{who, a (Cent, Anteil des anderen)}].
+  // Gezählt wird nur der eigene Teil (amount), der volle Betrag bleibt in full. Eine Rückzahlung trägt repay: <Name>
+  // und zählt nicht als Einnahme. Offen je Person = Anteile − Rückzahlungen.
+  const splitSum = t => (t.split || []).reduce((s, x) => s + (x.a || 0), 0);
   function enriched() {
     const hide = hiddenBank(S.finance);
     return S.finance.filter(t => !hide.has(t.id)).map(t => {
       if (t.kind === 'summary') return { ...t, how: 'numbers', g: catGroup(t.cat) || t.g };
+      if (t.repay) return { ...t, cat: 'Umbuchung (zählt nicht)', how: 'hand', g: 'skip' };
       const c = categorize(t);
-      return { ...t, cat: c.cat, how: c.how, g: c.cat ? catGroup(c.cat) || t.g : null };
+      const share = t.amount < 0 ? splitSum(t) : 0;
+      return { ...t, ...(share ? { full: t.amount, amount: t.amount + share } : {}), cat: c.cat, how: c.how, g: c.cat ? catGroup(c.cat) || t.g : null };
     });
+  }
+  function debts() {
+    const hide = hiddenBank(S.finance);
+    const p = {};
+    const person = n => (p[n] = p[n] || { owed: 0, paid: 0, items: [] });
+    for (const t of S.finance) {
+      if (hide.has(t.id)) continue;
+      for (const x of t.split || []) { const o = person(x.who); o.owed += x.a; o.items.push({ t, a: x.a }); }
+      if (t.repay) { const o = person(t.repay); o.paid += t.amount; o.items.push({ t, a: -t.amount, repay: true }); }
+    }
+    for (const o of Object.values(p)) { o.open = o.owed - o.paid; o.items.sort((a, b) => b.t.date.localeCompare(a.t.date)); }
+    return p;
   }
 
   // ---------- Aktueller Monat ----------
@@ -1009,6 +1027,11 @@
       ${card('y', 'Einnahmen geschäftlich', sumAcc(b) + net - taxRes, b.map(accRow).join('') + (net ? row('Offene Rechnungen netto', net) + row(`Voraussichtliche Steuer (${rate} %)`, -taxRes) : ''), 'Kontostände + offene Rechnungen − Steuer')}
       ${card('r', 'Ausgaben geschäftlich', openSum(bizP), bizP.map(postRow).join(''), 'noch offen')}
       ${card('g wide', 'Rücklagen & Vermögen', sumAcc(r) + assets.reduce((s, [, a]) => s + a.amount, 0), r.map(accRow).join('') + assets.map(([n, a]) => row(esc(n), a.amount)).join('') + row('Vermögen gesamt', w.total, '', 'tot'))}
+      ${(() => {
+        const d = Object.entries(debts()).filter(([, o]) => o.open);
+        return d.length ? card('v wide', 'Offen bei anderen (geteilte Ausgaben)', d.reduce((s, [, o]) => s + o.open, 0),
+          d.map(([n, o]) => row(`${esc(n)} ${o.open > 0 ? 'schuldet dir' : 'bekommt von dir'}`, Math.abs(o.open), `${o.items.length} ${o.items.length === 1 ? 'Posten' : 'Posten'}`)).join('')) : '';
+      })()}
       <section class="ms-card ms-o wide"><header><h3>Offene Rechnungen</h3><b>${eur(net)}</b></header>
         <div class="ms-open">${MS_LISTS.map(editList).join('')}</div>
         ${net ? `<div class="ms-calc">${row('Netto', net)}${row(`+ USt ${Math.round(UST_RATE * 100)} %`, Math.round(net * UST_RATE))}${row('Gesamt brutto', Math.round(net * (1 + UST_RATE)), '', 'tot')}${row(`− Steuer-Rücklage (${rate} %)`, -taxRes)}${row('Bleibt nach Steuer', net - taxRes, '', 'tot')}</div>` : ''}
@@ -1282,6 +1305,15 @@
     const twin = t => shown.some(o => o.id !== t.id && o.amount === t.amount && Math.abs(Date.parse(o.date) - Date.parse(t.date)) <= 3 * 864e5);
     const options = cur => `<option value="">Ohne Kategorie</option>${GROUPS.map(([g, label]) => `<optgroup label="${label}">${CATS.filter(c => c.g === g).map(c => `<option${c.name === cur ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}`;
     const how = { hand: 'von Hand', regel: 'Regel', finanzguru: 'Finanzguru', auto: 'automatisch' };
+    const people = Object.keys(debts()).sort();
+    const splitForm = t => {
+      const full = -(t.full || t.amount);
+      const dl = `<datalist id="fin-people">${people.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
+      if (t.amount > 0 && !t.full) return `<form class="fin-split" data-fin-form="repay">${dl}<span>Wer zahlt dir zurück?</span><input name="who" list="fin-people" placeholder="Name, z. B. Larissa" required><button class="btn small">Als Rückzahlung</button><button type="button" class="btn ghost small" data-fin="split-close">Abbrechen</button></form>`;
+      return `<form class="fin-split" data-fin-form="split">${dl}<span>Anteil von</span><input name="who" list="fin-people" placeholder="Name, z. B. Larissa" required>
+        <input name="a" inputmode="decimal" placeholder="Betrag" value="${(Math.round(full / 2) / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 })}" required>
+        <button type="button" class="chip" data-fin="split-half" data-v="${Math.round(full / 2)}">Hälfte</button><button class="btn small">Teilen</button><button type="button" class="btn ghost small" data-fin="split-close">Abbrechen</button></form>`;
+    };
 
     main.innerHTML = `<div class="page fin">
       <header class="page-head row"><div><h1>Finanzen · Übersicht</h1><p>Einnahmen und Ausgaben · ${esc(period)}</p></div>
@@ -1304,14 +1336,25 @@
       ${chart(yearRows)}
       <h2 class="ct-h">Jahresübersicht ${esc(ui.year)}</h2>
       <div class="ct-table fin-table"><table><thead><tr><th></th>${MONTHS.map((m, i) => `<th class="${ui.month === i ? 'sel' : ''}">${m}${src[i] ? `<small title="${src[i] === 'N' ? 'Werte aus der Numbers-Jahresübersicht' : 'Werte aus den Buchungen'}">${src[i] === 'N' ? 'Numbers' : 'Buchungen'}</small>` : ''}</th>`).join('')}<th>Gesamt</th><th>Ø Monat</th></tr></thead><tbody>${table || '<tr><td colspan="15" class="hint">Noch nichts zugeordnet.</td></tr>'}</tbody></table></div>
+      ${(() => {
+        const d = Object.entries(debts()).filter(([, o]) => o.items.length).sort((a, b) => Math.abs(b[1].open) - Math.abs(a[1].open));
+        if (!d.length) return '';
+        return `<details class="set fin-assets fin-debts"${ui.debtsOpen ? ' open' : ''}><summary data-fin="debts-toggle">Geteilte Ausgaben · offen ${eur(d.reduce((s, [, o]) => s + o.open, 0))}</summary>
+          ${d.map(([n, o]) => `<h4>${esc(n)} · ${o.open > 0 ? `schuldet dir ${eur(o.open)}` : o.open < 0 ? `bekommt ${eur(-o.open)} von dir` : 'alles ausgeglichen'}</h4>
+          <div class="list">${o.items.slice(0, 30).map(x => `<div class="listrow"><span>${new Date(x.t.date).toLocaleDateString('de-DE')} · ${esc(x.t.payee || (x.t.text || '').split('\n')[0] || 'Buchung')}${x.repay ? ' · Rückzahlung' : ` · Anteil von ${eur(-x.t.amount)}`}</span><b class="${x.a < 0 ? 'pos' : ''}">${eur(x.a)}</b></div>`).join('')}</div>`).join('')}
+          <p class="hint">Teilen: in der Buchungsliste bei der Ausgabe auf „Teilen“. Zahlt die Person zurück, bei der Gutschrift auf „Rückzahlung“ – sie zählt dann nicht als Einnahme.</p></details>`;
+      })()}
       <h2 class="ct-h" id="fin-buchungen">Buchungen</h2>
       <div class="chips"><button class="chip" aria-pressed="${ui.filter === 'open'}" data-fin="filter" data-f="open">Ohne Kategorie (${open.length})</button><button class="chip" aria-pressed="${ui.filter === 'all'}" data-fin="filter" data-f="all">Alle · ${esc(period)}</button>${catF ? `<button class="chip" aria-pressed="true" data-fin="filter" data-f="all" title="Kategorie-Filter aufheben">„${esc(catF)}“ · ${esc(period)} · ${listSrc.length} · ${eur(listSrc.reduce((s, t) => s + t.amount, 0))} ×</button>` : ''}</div>
       ${catF ? '<p class="hint">Stimmt eine Zuordnung nicht, wähle rechts die richtige Kategorie und für künftige Buchungen derselben Firma „Immer so“. „möglicherweise doppelt“: gleicher Betrag innerhalb von 3 Tagen – mit „Doppelt“ ausblenden.</p>' : ''}
       ${shown.length ? `<div class="list fin-list">${shown.map(t => `<div class="fin-row" data-id="${esc(t.id)}">
           <div class="fin-main"><b>${esc(t.payee || t.text || 'Ohne Namen')}</b><small>${new Date(t.date).toLocaleDateString('de-DE')}${t.account ? ' · ' + esc(t.account) : ''}${t.fgCat ? ' · ' + esc(t.fgCat) : ''}${t.note ? ' · ' + esc(t.note) : ''}${twin(t) ? ' · <span class="fin-twin">möglicherweise doppelt</span>' : ''}</small></div>
-          <b class="fin-amt ${t.amount < 0 ? 'neg' : 'pos'}">${eur(t.amount)}</b>
-          <div class="fin-cat"><select data-fin="cat" aria-label="Kategorie">${options(t.cat)}</select>${t.how && t.how !== 'hand' ? `<small>${how[t.how] || ''}</small>` : ''}
-          ${t.payee ? `<button class="chip" data-fin="rule" title="Alle Buchungen von „${esc(t.payee)}“ künftig so zuordnen">Immer so</button>` : ''}<button class="chip" data-fin="dup" title="Diese Buchung ist doppelt – ausblenden">Doppelt</button></div>
+          <b class="fin-amt ${t.amount < 0 ? 'neg' : 'pos'}">${eur(t.amount)}${t.full ? `<small>von ${eur(t.full)}</small>` : ''}</b>
+          <div class="fin-cat">${t.repay ? `<span class="fin-tag">Rückzahlung von ${esc(t.repay)}</span><button class="chip" data-fin="repay-del">Doch keine Rückzahlung</button>` : `<select data-fin="cat" aria-label="Kategorie">${options(t.cat)}</select>${t.how && t.how !== 'hand' ? `<small>${how[t.how] || ''}</small>` : ''}
+          ${t.payee ? `<button class="chip" data-fin="rule" title="Alle Buchungen von „${esc(t.payee)}“ künftig so zuordnen">Immer so</button>` : ''}`}<button class="chip" data-fin="dup" title="Diese Buchung ist doppelt – ausblenden">Doppelt</button>
+          ${t.amount < 0 || t.full ? `<button class="chip" data-fin="split-open" title="Einen Teil übernimmt jemand anderes">Teilen</button>` : !t.repay ? `<button class="chip" data-fin="split-open" title="Jemand zahlt dir seinen Anteil zurück">Rückzahlung</button>` : ''}</div>
+          ${(t.split || []).length ? `<div class="fin-split-tags">${t.split.map((x, i) => `<span class="fin-tag">${esc(x.who)} übernimmt ${eur(x.a)} <button class="fin-x" data-fin="split-del" data-i="${i}" aria-label="Anteil ${esc(x.who)} löschen">×</button></span>`).join('')}</div>` : ''}
+          ${ui.splitOpen === t.id ? splitForm(t) : ''}
         </div>`).join('')}</div>${listSrc.length > shown.length ? `<p class="hint">Es werden die neuesten 200 von ${listSrc.length} angezeigt.</p>` : ''}` : `<p class="hint">${ui.filter === 'open' ? 'Alle Buchungen haben eine Kategorie.' : 'Keine Buchungen im gewählten Zeitraum.'}</p>`}
       ${userRules().length ? `<details class="set fin-rules"><summary>Eigene Regeln (${userRules().length})</summary><div class="list">${userRules().map(r => `<div class="listrow"><span>„${esc(r.match)}“ → ${esc(r.cat)}</span><button class="icon-btn" data-fin="rule-del" data-id="${esc(r.id)}" aria-label="Regel löschen">${ms('delete')}</button></div>`).join('')}</div></details>` : ''}
       <p class="hint">Monate mit Werten in deiner Numbers-Jahresübersicht zeigen diese Werte, die übrigen Monate rechnen aus den Buchungen.</p>`}
@@ -1398,6 +1441,14 @@
     if (a === 'year') { ui.year = b.dataset.y; ui.month = null; ui.msg = ''; rerender(); }
     else if (a === 'month') { ui.month = b.dataset.m === '' ? null : +b.dataset.m; ui.msg = ''; rerender(); }
     else if (a === 'filter') { ui.filter = b.dataset.f; rerender(); }
+    else if (a === 'split-open') { ui.splitOpen = b.closest('.fin-row').dataset.id; rerender(); const f = document.querySelector('.fin-split input[name="who"]'); if (f) f.focus(); }
+    else if (a === 'split-close') { ui.splitOpen = null; rerender(); }
+    else if (a === 'split-half') { const f = b.closest('form'); f.a.value = (+b.dataset.v / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 }); }
+    else if (a === 'debts-toggle') ui.debtsOpen = !b.closest('details').open;
+    else if (a === 'split-del' || a === 'repay-del') {
+      const t = S.finance.find(x => x.id === b.closest('.fin-row').dataset.id);
+      if (t) { const n = { ...t }; if (a === 'repay-del') delete n.repay; else { n.split = (t.split || []).filter((_, i) => i !== +b.dataset.i); if (!n.split.length) delete n.split; } S.saveFinance([n], true); }
+    }
     else if (a === 'catf') { ui.filter = ui.filter === 'cat:' + b.dataset.c ? 'all' : 'cat:' + b.dataset.c; rerender(); const h = document.getElementById('fin-buchungen'); if (h && ui.filter !== 'all') h.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     else if (a === 'dup' || a === 'undup') {
       const id = b.dataset.id || (b.closest('.fin-row, .fin-mtx') || {}).dataset.id;
@@ -1577,6 +1628,24 @@
     } else if (a === 'asset-del') { ui.assetsOpen = true; S.deleteFmeta(b.dataset.id); }
   });
   document.addEventListener('submit', ev => {
+    const f = ev.target.closest && ev.target.closest('[data-fin-form="split"], [data-fin-form="repay"]');
+    if (!f) return;
+    ev.preventDefault();
+    const t = S.finance.find(x => x.id === f.closest('.fin-row').dataset.id);
+    const who = f.who.value.trim();
+    if (!t || !who) return;
+    const n = { ...t };
+    if (f.dataset.finForm === 'repay') { n.repay = who; ui.msg = `${eur(t.amount)} als Rückzahlung von ${who} gebucht – zählt nicht als Einnahme.`; }
+    else {
+      const a = Math.abs(parseEuro(f.a.value) || 0);
+      if (!a || a + splitSum(t) > Math.abs(t.amount)) { ui.msg = 'Der Anteil muss größer als 0 und höchstens so groß wie die Buchung sein.'; rerender(); return; }
+      n.split = [...(t.split || []), { who, a }];
+      ui.msg = `${who} übernimmt ${eur(a)} von „${t.payee || 'Buchung'}“. Bei dir zählt nur noch ${eur(t.amount + splitSum(n))}.`;
+    }
+    ui.splitOpen = null;
+    S.saveFinance([n], true);
+  });
+  document.addEventListener('submit', ev => {
     const f = ev.target.closest && ev.target.closest('[data-fin-form="ms-acc"]');
     if (!f) return;
     ev.preventDefault();
@@ -1699,5 +1768,5 @@
   }
   // Übersicht auf den Monat einer Buchung stellen, damit man sie unten in der Liste findet
   function showBookings(iso) { ui.year = iso.slice(0, 4); ui.month = +iso.slice(5, 7) - 1; ui.filter = 'all'; ui.msg = ''; }
-  window.TB_FINANZEN = { view, CATS, newBank, showBookings, bankCfg, pull: () => pullBank(false).then(n => { if (n) rerender(); return n; }), _test: { parseCSV, toCents, toISO, categorize, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth, mpCalc, mpSheet } };
+  window.TB_FINANZEN = { view, CATS, debts, newBank, showBookings, bankCfg, pull: () => pullBank(false).then(n => { if (n) rerender(); return n; }), _test: { parseCSV, toCents, toISO, categorize, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth, mpCalc, mpSheet } };
 })();

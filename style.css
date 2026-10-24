@@ -941,3 +941,15 @@ img.missing { opacity: .35; }
   .fin-app .page { padding-top: calc(env(safe-area-inset-top, 0px) + 14px); }
   .fin-app .toast { bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 20px); }
 }
+/* Geteilte Ausgaben */
+.fin-amt small { display: block; font-size: 11.5px; font-weight: 400; color: var(--ink-3); text-align: right; }
+.fin-split-tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.fin-split { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border-radius: 10px; background: var(--surface-2); }
+.fin-split span { font-size: 13.5px; color: var(--ink-2); }
+.fin-split input { height: 34px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 0 8px; min-width: 0; }
+.fin-split input[name="who"] { flex: 1 1 140px; }
+.fin-split input[name="a"] { flex: 0 0 100px; text-align: right; }
+.fin-debts h4 { margin: 12px 0 4px; font-size: 14px; }
+.fin-debts .listrow b.pos { color: var(--ok); }
+.ms-v { background: #ece8fb; color: #3a2e7a; }
+@media (prefers-color-scheme: dark) { .ms-v { background: #2a2548; color: #d6cffb; } }
