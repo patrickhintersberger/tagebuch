@@ -25,6 +25,7 @@
   function render() {
     document.querySelectorAll('#nav [data-part], #fin-more [data-part]').forEach(b => b.setAttribute('aria-current', b.dataset.part === part ? 'page' : 'false'));
     const more = $('#nav .nav-more'); if (more) more.setAttribute('aria-current', MORE.includes(part) ? 'page' : 'false');
+    const cur = $('#nav [aria-current="page"] span:last-child'); $('#top-title').textContent = cur ? cur.textContent : 'Finanzen';
     const btn = $('#sync-btn'); btn.dataset.status = S.status; btn.title = S.statusText || '';
     const nb = $('#notify-btn');
     if (nb) nb.hidden = push.on || !F.bankCfg() || !(F.bankCfg() || {}).key;
@@ -45,8 +46,11 @@
     if (location.hash !== '#' + p) history.replaceState(null, '', '#' + p);
     $('#main').scrollTop = 0;
     $('#fin-more').hidden = true;
+    closeMenu();
     render();
   }
+  // Handy: Menü mit den drei Strichen oben links wie in Daily
+  function closeMenu() { $('#nav').classList.remove('open'); $('#nav-backdrop').hidden = true; }
 
   // ---------- Pop-ups bei neuen Bankbuchungen ----------
   // Erster Start auf einem Gerät: ab jetzt zählen, sonst käme die ganze Vorgeschichte auf einmal
@@ -160,9 +164,11 @@
     if (!(b && b.dataset.act === 'more') && !ev.target.closest('#fin-more')) $('#fin-more').hidden = true;
     if (!b) return;
     const a = b.dataset.act;
+    if (a === 'menu') { $('#nav').classList.add('open'); $('#nav-backdrop').hidden = false; return; }
+    if (a === 'menu-close') { closeMenu(); return; }
     if (a === 'more') { const m = $('#fin-more'); m.hidden = !m.hidden; b.setAttribute('aria-expanded', String(!m.hidden)); return; }
     if (a === 'sync') {
-      $('#fin-more').hidden = true;
+      $('#fin-more').hidden = true; closeMenu();
       b.dataset.status = 'syncing';
       Promise.all([S.sync(), F.pull()]).then(() => { render(); toast(S.statusText || 'Abgeglichen'); });
     } else if (a === 'pops-close') { lsSet('fin-seen', String(Date.now())); pops(); }

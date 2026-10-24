@@ -753,6 +753,7 @@
     }
     const o = curObj();
     nav.querySelectorAll('[data-part]').forEach(b => b.setAttribute('aria-current', b.dataset.part === part && (part !== 'objekt' || (o && b.dataset.id === o.id)) ? 'page' : 'false'));
+    const cur = nav.querySelector('[aria-current="page"] span:last-child'); $('#top-title').textContent = cur ? cur.textContent : 'Vermietung';
   }
   function render() {
     if (part === 'objekt' && !curObj()) part = 'uebersicht';
@@ -801,8 +802,11 @@
     const h = p === 'objekt' ? '#objekt-' + ui.obj : '#' + p;
     if (location.hash !== h) history.replaceState(null, '', h);
     $('#main').scrollTop = 0;
+    closeMenu();
     render();
   }
+  // Handy: Menü mit den drei Strichen oben links wie in Daily
+  function closeMenu() { $('#nav').classList.remove('open'); $('#nav-backdrop').hidden = true; }
   const rerender = () => { const f = document.activeElement; if (f && f.blur && f.closest && f.closest('#main')) f.blur(); render(); };
 
   // ---------- Aktionen ----------
@@ -814,7 +818,10 @@
     if (nav) { go(nav.dataset.part, nav.dataset.id); return; }
     const b = ev.target.closest('[data-act], [data-vm]');
     if (!b) return;
+    if (b.dataset.act === 'menu') { $('#nav').classList.add('open'); $('#nav-backdrop').hidden = false; return; }
+    if (b.dataset.act === 'menu-close') { closeMenu(); return; }
     if (b.dataset.act === 'sync') {
+      closeMenu();
       b.dataset.status = 'syncing';
       Promise.all([S.sync(), F.pull()]).then(() => { render(); toast(S.statusText || 'Abgeglichen'); });
       return;
