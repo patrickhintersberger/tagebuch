@@ -331,6 +331,13 @@
       const end = day.find(t => !before.has(t.bal)) || day[day.length - 1];
       out[acc] = { bal: end.bal, date: end.date };
     }
+    // Kontostand von Hand (z. B. Amex ohne Bankabruf): fmeta {type: 'mbal', account, date, bal}; gilt, bis eine neuere Buchung kommt
+    const manual = {};
+    ((S && S.fmeta) || []).filter(m => m.type === 'mbal' && m.account && m.date && m.date <= iso).forEach(m => {
+      const o = manual[m.account];
+      if (!o || m.date > o.date || (m.date === o.date && (m.updatedAt || 0) > (o.updatedAt || 0))) manual[m.account] = m;
+    });
+    for (const [acc, m] of Object.entries(manual)) if (!out[acc] || m.date >= out[acc].date) out[acc] = { bal: m.bal, date: m.date, manual: true };
     return out;
   }
   function assetsAt(iso) {
@@ -531,7 +538,7 @@
   function forecast(counted, index, meta, fc) {
     const today = todayISO();
     const cur = today.slice(0, 7);
-    const w = worthAt(index, today, meta);
+    const w = worthAt(index, '9999-12-31', meta); // letzter Stand, auch bei Buchungen mit späterem Datum
     const stand = Object.values(w.acc).map(a => a.date).sort()[0] || null;
     // Grundlage: die letzten fc.b vollen Monate mit Daten vor dem laufenden Monat
     const basis = [...new Set(counted.map(t => t.date.slice(0, 7)))].filter(k => k < cur).sort().reverse().slice(0, fc.b).sort();
@@ -974,10 +981,12 @@
     const sumAcc = list => list.reduce((s, [, a]) => s + a.bal, 0);
     const posts = gs => items.filter(it => gs.includes(it.g)).sort((a, b) => a.done - b.done || b.amount - a.amount);
     const openSum = list => list.reduce((s, it) => s + openOf(it), 0);
-    const row = (label, v, sub = '', cls = '') => `<div class="ms-row ${cls}"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><b class="${v < 0 ? 'neg' : ''}">${eur0(v)}</b></div>`;
-    const accRow = ([n, a]) => row(esc(acctLabel(n, meta)), a.bal);
-    const postRow = it => row(esc(it.name), it.amount, it.done ? '✓ erledigt' : it.spent != null ? `${eur0(it.spent)} verbraucht` : 'offen', it.done ? 'done' : 'open');
-    const card = (cls, title, total, body, totalLabel = '') => `<section class="ms-card ms-${cls}"><header><h3>${title}</h3><b${totalLabel ? ` title="${totalLabel}"` : ''}>${eur0(total)}</b></header>${body || '<p class="ms-empty">Nichts eingetragen</p>'}</section>`;
+    const row = (label, v, sub = '', cls = '') => `<div class="ms-row ${cls}"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><b class="${v < 0 ? 'neg' : ''}">${eur(v)}</b></div>`;
+    const fmtD = d => new Date(d).toLocaleDateString('de-DE', { day: 'numeric', month: 'numeric' });
+    const accRow = ([n, a]) => `<div class="ms-row"><span>${esc(acctLabel(n, meta))}<small>${a.manual ? 'von Hand ' : ''}${fmtD(a.date)}</small></span>
+      <input type="text" inputmode="decimal" class="ms-bal${a.bal < 0 ? ' neg' : ''}" data-fin="ms-bal" data-acc="${esc(n)}" value="${(a.bal / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}" title="Kontostand von Hand ändern" aria-label="Kontostand ${esc(acctLabel(n, meta))}"></div>`;
+    const postRow = it => row(esc(it.name), it.amount, it.done ? '✓ erledigt' : it.spent != null ? `${eur(it.spent)} verbraucht` : 'offen', it.done ? 'done' : 'open');
+    const card = (cls, title, total, body, totalLabel = '') => `<section class="ms-card ms-${cls}"><header><h3>${title}</h3><b${totalLabel ? ` title="${totalLabel}"` : ''}>${eur(total)}</b></header>${body || '<p class="ms-empty">Nichts eingetragen</p>'}</section>`;
 
     const p = blk('p'), b = blk('b'), r = blk('r');
     const inP = posts(['in']), outP = posts(['out', 'save']), bizP = posts(['biz']);
@@ -1000,13 +1009,15 @@
       ${card('y', 'Einnahmen geschäftlich', sumAcc(b) + net - taxRes, b.map(accRow).join('') + (net ? row('Offene Rechnungen netto', net) + row(`Voraussichtliche Steuer (${rate} %)`, -taxRes) : ''), 'Kontostände + offene Rechnungen − Steuer')}
       ${card('r', 'Ausgaben geschäftlich', openSum(bizP), bizP.map(postRow).join(''), 'noch offen')}
       ${card('g wide', 'Rücklagen & Vermögen', sumAcc(r) + assets.reduce((s, [, a]) => s + a.amount, 0), r.map(accRow).join('') + assets.map(([n, a]) => row(esc(n), a.amount)).join('') + row('Vermögen gesamt', w.total, '', 'tot'))}
-      <section class="ms-card ms-o wide"><header><h3>Offene Rechnungen</h3><b>${eur0(net)}</b></header>
+      <section class="ms-card ms-o wide"><header><h3>Offene Rechnungen</h3><b>${eur(net)}</b></header>
         <div class="ms-open">${MS_LISTS.map(editList).join('')}</div>
         ${net ? `<div class="ms-calc">${row('Netto', net)}${row(`+ USt ${Math.round(UST_RATE * 100)} %`, Math.round(net * UST_RATE))}${row('Gesamt brutto', Math.round(net * (1 + UST_RATE)), '', 'tot')}${row(`− Steuer-Rücklage (${rate} %)`, -taxRes)}${row('Bleibt nach Steuer', net - taxRes, '', 'tot')}</div>` : ''}
       </section>
     </div>
     ${accs.length ? `<details class="set fin-assets ms-assign"${ui.msAssignOpen ? ' open' : ''}><summary>Konten den Blöcken zuordnen</summary>
-      <div class="ms-assign-list">${accs.map(([n]) => `<label><span>${esc(acctLabel(n, meta))}</span><select data-fin="ms-blk" data-acc="${esc(n)}">${MS_BLOCKS.map(([k, l]) => `<option value="${k}"${acctBlock(n, meta) === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}</div></details>` : ''}`;
+      <div class="ms-assign-list">${accs.map(([n]) => `<label><span>${esc(acctLabel(n, meta))}</span><select data-fin="ms-blk" data-acc="${esc(n)}">${MS_BLOCKS.map(([k, l]) => `<option value="${k}"${acctBlock(n, meta) === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}</div>
+      <p class="hint">Konto ohne Buchungen (z. B. Geldbeutel, Rücklagen bar) von Hand dazunehmen:</p>
+      <form class="ms-newacc" data-fin-form="ms-acc"><input name="name" placeholder="Name" required><select name="blk">${MS_BLOCKS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input name="bal" inputmode="decimal" placeholder="Stand" required><button class="btn small">Hinzufügen</button></form></details>` : ''}`;
   }
 
   function monthView(tx, index, meta) {
@@ -1041,11 +1052,11 @@
       const status = it.manual
         ? (it.done ? 'von Hand abgehakt' : 'von Hand offen')
         : it.hit ? `${it.g === 'in' ? 'eingegangen' : 'abgebucht'} ${fmtD(it.hit.date)} · ${eur(Math.abs(it.hit.amount))} · ${esc(it.hit.payee || it.hit.text || '')}`
-          : it.spent != null ? `verbraucht ${eur0(it.spent)} von ${eur0(it.amount)} · noch ${eur0(Math.max(0, it.amount - it.spent))}`
+          : it.spent != null ? `verbraucht ${eur(it.spent)} von ${eur(it.amount)} · noch ${eur(Math.max(0, it.amount - it.spent))}`
             : 'offen';
       const pct = it.spent != null && !it.done ? Math.min(100, Math.round((it.spent / Math.max(1, it.amount)) * 100)) : null;
       const extra = it.variable && !it.done ? `<span class="fin-spend">
-          ${[...it.links.map(t => `<span class="fin-tag">${esc(t.payee || t.text || 'Buchung')} ${eur0(-t.amount)}</span>`), ...it.spends.map(m => `<span class="fin-tag">${esc(m.note || 'von Hand')} ${eur0(m.amount)} <button class="fin-x" data-fin="mspend-del" data-id="${esc(m.id)}" aria-label="Betrag löschen">×</button></span>`)].join('')}
+          ${[...it.links.map(t => `<span class="fin-tag">${esc(t.payee || t.text || 'Buchung')} ${eur(-t.amount)}</span>`), ...it.spends.map(m => `<span class="fin-tag">${esc(m.note || 'von Hand')} ${eur(m.amount)} <button class="fin-x" data-fin="mspend-del" data-id="${esc(m.id)}" aria-label="Betrag löschen">×</button></span>`)].join('')}
           <input type="text" inputmode="decimal" placeholder="Betrag" data-k="spend" aria-label="Betrag von Hand für ${esc(it.name)}"><input type="text" placeholder="wofür (optional)" data-k="note" aria-label="Notiz">
           <button class="btn small" data-fin="mspend-add" data-ref="${esc(it.id)}" data-month="${key}">＋ eintragen</button></span>` : '';
       return `<div class="fin-mrow${it.done ? ' done' : ''}">
@@ -1058,17 +1069,17 @@
       const list = items.filter(it => it.g === g).sort((a, b) => a.done - b.done || b.amount - a.amount);
       if (!list.length) return '';
       const n = list.filter(it => it.done).length;
-      return `<h3 class="fin-sub">${label} · ${n} von ${list.length} erledigt · offen ${eur0(list.reduce((s, it) => s + openOf(it), 0))}</h3><div class="list fin-mlist">${list.map(row).join('')}</div>`;
+      return `<h3 class="fin-sub">${label} · ${n} von ${list.length} erledigt · offen ${eur(list.reduce((s, it) => s + openOf(it), 0))}</h3><div class="list fin-mlist">${list.map(row).join('')}</div>`;
     }).join('');
     const ignored = new Set(S.fmeta.filter(m => m.type === 'mignore' && m.month === key).map(m => m.tx));
     const unmatched = inMonth.filter(t => t.amount < 0 && !ignored.has(t.id) && !items.some(it => (it.hit && it.hit.id === t.id) || (it.cat && it.cat.name === t.cat) || it.links.some(l => l.id === t.id)) && t.g !== 'skip' && t.g !== 'prop').sort((a, b) => a.amount - b.amount).slice(0, 20);
     return `<h2 class="ct-h">${MONTHS_LONG[+key.slice(5, 7) - 1]} ${key.slice(0, 4)}</h2>
       <section class="fin-kpis">
-        <div><span>Frei verfügbar heute</span><b>${eur0(free)}</b><small>Konten ohne Steuerkonto${w.tax ? ` (${eur0(w.tax)})` : ''}</small></div>
-        <div><span>Schon abgebucht</span><b>${eur0(doneOut)}</b><small>von ${eur0(planOut)} geplant</small></div>
-        <div><span>Noch offen</span><b class="${openOut ? 'bad' : 'ok'}">${eur0(openOut)}</b><small>Ausgaben bis Monatsende</small></div>
-        <div><span>Noch erwartet</span><b>${eur0(openIn)}</b><small>feste Einnahmen</small></div>
-        <div><span>Übrig zum Monatsende</span><b class="${left >= 0 ? 'ok' : 'bad'}">${eur0(left)}</b><small>frei + erwartet − offen</small></div>
+        <div><span>Frei verfügbar heute</span><b>${eur(free)}</b><small>Konten ohne Steuerkonto${w.tax ? ` (${eur(w.tax)})` : ''}</small></div>
+        <div><span>Schon abgebucht</span><b>${eur(doneOut)}</b><small>von ${eur(planOut)} geplant</small></div>
+        <div><span>Noch offen</span><b class="${openOut ? 'bad' : 'ok'}">${eur(openOut)}</b><small>Ausgaben bis Monatsende</small></div>
+        <div><span>Noch erwartet</span><b>${eur(openIn)}</b><small>feste Einnahmen</small></div>
+        <div><span>Übrig zum Monatsende</span><b class="${left >= 0 ? 'ok' : 'bad'}">${eur(left)}</b><small>frei + erwartet − offen</small></div>
       </section>
       ${sheetView(items, w, meta, openOf)}
       <h2 class="ct-h ms-h">Abhaken und abgleichen</h2>
@@ -1079,7 +1090,7 @@
         <div class="list">${unmatched.map(t => `<div class="fin-row fin-unm"><div class="fin-main"><b>${esc(t.payee || t.text || 'Ohne Namen')}</b><small>${fmtD(t.date)}${t.cat ? ' · ' + esc(t.cat) : ''}</small></div><b class="fin-amt neg">${eur(t.amount)}</b>
           <select data-fin="assign" data-tx="${esc(t.id)}" data-month="${key}" aria-label="Buchung zuordnen"><option value="">Zuordnen …</option><option value="ignore">Einmalig – ausblenden</option>
             <optgroup label="Als neuer Standard-Posten"><option value="new:out">＋ privat</option><option value="new:biz">＋ geschäftlich</option><option value="new:save">＋ Sparen & Anlegen</option></optgroup>
-            ${items.filter(it => it.g !== 'in' && !it.hit).length ? `<optgroup label="Zu offenem Posten">${items.filter(it => it.g !== 'in' && !it.hit).map(it => `<option value="${esc(it.id)}">${esc(it.name)} (${eur0(it.amount)})</option>`).join('')}</optgroup>` : ''}
+            ${items.filter(it => it.g !== 'in' && !it.hit).length ? `<optgroup label="Zu offenem Posten">${items.filter(it => it.g !== 'in' && !it.hit).map(it => `<option value="${esc(it.id)}">${esc(it.name)} (${eur(it.amount)})</option>`).join('')}</optgroup>` : ''}
           </select></div>`).join('')}</div></details>` : ''}`;
   }
 
@@ -1559,6 +1570,16 @@
     } else if (a === 'asset-del') { ui.assetsOpen = true; S.deleteFmeta(b.dataset.id); }
   });
   document.addEventListener('submit', ev => {
+    const f = ev.target.closest && ev.target.closest('[data-fin-form="ms-acc"]');
+    if (!f) return;
+    ev.preventDefault();
+    const name = f.name.value.trim(), bal = parseEuro(f.bal.value);
+    if (!name || bal == null) return;
+    ui.msAssignOpen = true;
+    S.saveFmeta({ ...(acctMeta()[name] || {}), type: 'acct', account: name, blk: f.blk.value });
+    S.saveFmeta({ id: `mb-${name}-${todayISO()}`, type: 'mbal', account: name, date: todayISO(), bal });
+  });
+  document.addEventListener('submit', ev => {
     const f = ev.target.closest && ev.target.closest('[data-fin-form="bank"]');
     if (!f) return;
     ev.preventDefault();
@@ -1621,6 +1642,13 @@
     if (el.dataset.fin === 'mcheck') {
       const id = `mc-${el.dataset.month}-${el.dataset.ref}`;
       S.saveFmeta({ ...(S.fmeta.find(m => m.id === id) || {}), id, type: 'mcheck', month: el.dataset.month, ref: el.dataset.ref, done: el.checked });
+      return;
+    }
+    if (el.dataset.fin === 'ms-bal') {
+      const bal = parseEuro(el.value), acc = el.dataset.acc;
+      if (bal == null) { rerender(); return; }
+      ui.msg = `Kontostand ${acctLabel(acc, acctMeta())} von Hand auf ${eur(bal)} gesetzt.`;
+      S.saveFmeta({ id: `mb-${acc}-${todayISO()}`, type: 'mbal', account: acc, date: todayISO(), bal });
       return;
     }
     if (el.dataset.fin === 'ms-blk') {
