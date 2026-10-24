@@ -1178,6 +1178,7 @@ img.missing { opacity: .35; }
 
 /* Rechner (Bierdeckelrechnung) */
 .vm-calc { max-width: 720px; }
+.vm-calc .row-btns { margin: 4px 0 10px; justify-content: center; }
 .vm-calc-head { border-radius: var(--radius); padding: 18px 18px 16px; margin-bottom: 14px; background: #1c2532; color: #fff; }
 .vm-calc-head .vm-calc-row { font-size: 20px; }
 .vm-calc-head b { font-size: 24px; font-variant-numeric: tabular-nums; }
@@ -1196,3 +1197,27 @@ img.missing { opacity: .35; }
 .vm-calc-unit { color: var(--ink-2); min-width: 22px; }
 .vm-range { width: 100%; margin: 14px 0 4px; accent-color: var(--accent); height: 28px; }
 @media (max-width: 520px) { .vm-calc-row { flex-wrap: wrap; } .vm-calc-label { flex: 1 1 100%; } .vm-calc-num { flex: 1; } }
+
+/* Rechner → Kalkulation */
+.vm-kalk-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.vm-kalk-bar select { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13.5px; max-width: 100%; }
+.vm-kalk-grid { display: grid; gap: 14px; }
+@media (max-width: 1099px) { .vm-kalk-out { order: -1; } }
+@media (min-width: 1100px) { .vm-kalk-grid { grid-template-columns: minmax(360px, 440px) 1fr; align-items: start; } .vm-kalk-out { position: sticky; top: 12px; } }
+.vm-kalk-in { padding: 12px 14px; margin-bottom: 10px; }
+.vm-kalk-in h3 { font-size: 15px; margin-bottom: 4px; }
+.vm-kalk-f { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 0; font-size: 13.5px; color: var(--ink-2); }
+.vm-kalk-i { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.vm-kalk-i input { width: 120px; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; text-align: right; font-variant-numeric: tabular-nums; }
+.vm-kalk-f:first-of-type .vm-kalk-i input[data-k="name"] { width: 180px; text-align: left; }
+.vm-kalk-i i { font-style: normal; color: var(--ink-3); font-size: 12.5px; min-width: 30px; }
+.vm-kalk-kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 12px; }
+@media (min-width: 700px) { .vm-kalk-kpis { grid-template-columns: repeat(4, 1fr); } }
+.vm-kalk-kpis span { display: flex; flex-direction: column; background: rgba(255,255,255,.08); border-radius: 10px; padding: 8px 10px; }
+.vm-kalk-kpis small { color: rgba(255,255,255,.7); font-size: 12px; }
+.vm-kalk-kpis b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.vm-calc-head b small { font-size: 13px; font-weight: 400; color: rgba(255,255,255,.7); }
+.vm-kalk-out .set .ms-row { font-size: 14px; }
+.vm-kalk-out .set details summary { font-size: 14px; }
+.vm-calc-page .vm-subtabs { margin-bottom: 14px; }
+.vm-kalk .vm-calc-head.good { border-left: 6px solid #3ddc84; } .vm-kalk .vm-calc-head.ok { border-left: 6px solid #f5e33b; } .vm-kalk .vm-calc-head.bad { border-left: 6px solid #ff6b5e; }
