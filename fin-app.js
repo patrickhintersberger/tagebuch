@@ -12,7 +12,7 @@
   const eur = c => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
   const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
-  const PARTS = ['monat', 'uebersicht', 'planung', 'vorschau'];
+  const PARTS = ['monat', 'uebersicht', 'planung', 'vorschau', 'gruppen'];
   let part = PARTS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (PARTS.includes(lsGet('fin-part')) ? lsGet('fin-part') : 'monat');
 
   function toast(msg) {
@@ -25,11 +25,13 @@
     const btn = $('#sync-btn'); btn.dataset.status = S.status; btn.title = S.statusText || '';
     const nb = $('#notify-btn');
     if (nb) nb.hidden = push.on || !F.bankCfg() || !(F.bankCfg() || {}).key;
-    F.view($('#main'), part);
+    if (part === 'gruppen') window.TB_FIN_GRUPPEN.view($('#main')); // Gruppen wie Splitwise (fin-gruppen.js)
+    else F.view($('#main'), part);
     pushCard();
     pops();
   }
   function go(p) {
+    if (part === 'gruppen' && p !== 'gruppen') window.TB_FIN_GRUPPEN.leave();
     part = p; lsSet('fin-part', p);
     if (location.hash !== '#' + p) history.replaceState(null, '', '#' + p);
     $('#main').scrollTop = 0;
@@ -95,7 +97,7 @@
     const head = $('#main .page-head');
     if (!push.ready || !pushUrl()) return;
     let html = '';
-    if (!push.on && part !== 'vorschau' && +(lsGet('fin-push-later') || 0) < Date.now()) {
+    if (!push.on && part !== 'vorschau' && part !== 'gruppen' && +(lsGet('fin-push-later') || 0) < Date.now()) {
       const hint = ios && !standalone()
         ? '<p class="hint">Auf dem iPhone geht das nur in der installierten App: in Safari auf Teilen → „Zum Home-Bildschirm“, die Finanzen-App von dort öffnen und hier einschalten.</p>'
         : !('PushManager' in window) ? '<p class="hint">Dieser Browser kann keine Mitteilungen.</p>'
