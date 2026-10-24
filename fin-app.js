@@ -1,6 +1,7 @@
 // Finanzen als eigene App (finanzen.html, eigenes Symbol): gleiche Anmeldung, gleicher Speicher und gleiche Sync
 // wie Daily, aber nur die Finanz-Bereiche. Neue Bankbuchungen erscheinen als Pop-up wie bei Finanzguru; ist die App
-// im Hintergrund offen (z. B. am Mac) und Mitteilungen sind erlaubt, zusätzlich als Mitteilung des Systems.
+// im Hintergrund offen (z. B. am Mac) und Mitteilungen sind erlaubt, zusätzlich als Mitteilung des Systems. Bei
+// geschlossener App meldet das CRM neue Buchungen per Push (Knopf „Mitteilungen einschalten“).
 // Gesehen-Stand je Gerät in localStorage 'fin-seen' (Zeitpunkt), damit jede Buchung nur einmal aufpoppt.
 (function () {
   if (window.TB_GESPERRT) return; // ohne Anmeldung startet nichts (sperre.js)
@@ -23,8 +24,9 @@
     document.querySelectorAll('#nav [data-part]').forEach(b => b.setAttribute('aria-current', b.dataset.part === part ? 'page' : 'false'));
     const btn = $('#sync-btn'); btn.dataset.status = S.status; btn.title = S.statusText || '';
     const nb = $('#notify-btn');
-    if (nb) nb.hidden = !('Notification' in window) || Notification.permission !== 'default';
+    if (nb) nb.hidden = push.on || !F.bankCfg() || !(F.bankCfg() || {}).key;
     F.view($('#main'), part);
+    pushCard();
     pops();
   }
   function go(p) {
@@ -66,11 +68,76 @@
       if (reg) await reg.showNotification('Finanzen', opts); else new Notification('Finanzen', opts);
     } catch { /* egal */ }
   }
-  async function askNotify() {
-    if (!('Notification' in window)) { toast('Dieser Browser kann keine Mitteilungen.'); return; }
-    const p = await Notification.requestPermission();
-    toast(p === 'granted' ? 'Mitteilungen an: neue Buchungen melden sich auch, wenn die App im Hintergrund offen ist.' : 'Mitteilungen wurden nicht erlaubt.');
+
+  // ---------- Push-Mitteilungen vom CRM (auch bei geschlossener App) ----------
+  // Das CRM ruft die Banken selbst ab und meldet neue Buchungen per Web-Push an die hier angemeldeten Geräte.
+  // Anmeldung mit Adresse und Schlüssel des Bankabrufs (fmeta '_bankabruf'), Endpunkt …/api/daily/push.
+  // Eigener Service Worker fin-sw.js (Bereich ./finanzen.html), damit Daily seine Erinnerungs-Anmeldung behält.
+  const push = { on: false, ready: false };
+  const ios = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const deviceLabel = () => /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) || ios ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'Gerät';
+  const b64urlBytes = str => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - str.length % 4) % 4)), ch => ch.charCodeAt(0));
+  const pushUrl = () => { const c = F.bankCfg(); return c && c.url && c.key ? c.url.replace(/\/finance\/?$/, '/push') : null; };
+  const crm = (method, body) => fetch(pushUrl(), { method, cache: 'no-store', headers: { Authorization: 'Bearer ' + F.bankCfg().key, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    .then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Fehler ' + r.status); return d; });
+  const finReg = () => navigator.serviceWorker.getRegistration('./finanzen.html');
+  async function pushCheck() {
+    try {
+      const reg = 'serviceWorker' in navigator && 'PushManager' in window ? await finReg() : null;
+      const sub = reg && await reg.pushManager.getSubscription();
+      push.on = !!sub && Notification.permission === 'granted';
+    } catch { push.on = false; }
+    push.ready = true;
+    S.ready.then(render);
+  }
+  function pushCard() {
+    const head = $('#main .page-head');
+    if (!push.ready || !pushUrl()) return;
+    let html = '';
+    if (!push.on && part !== 'vorschau' && +(lsGet('fin-push-later') || 0) < Date.now()) {
+      const hint = ios && !standalone()
+        ? '<p class="hint">Auf dem iPhone geht das nur in der installierten App: in Safari auf Teilen → „Zum Home-Bildschirm“, die Finanzen-App von dort öffnen und hier einschalten.</p>'
+        : !('PushManager' in window) ? '<p class="hint">Dieser Browser kann keine Mitteilungen.</p>'
+        : `<div class="row-btns left"><button class="btn small" data-act="push-on"><span class="ms">notifications</span> Mitteilungen einschalten</button><button class="btn ghost small" data-act="push-later">Später</button></div>${Notification.permission === 'denied' ? '<p class="hint">Mitteilungen sind für diese App blockiert. Bitte in den Einstellungen des Geräts wieder erlauben.</p>' : ''}`;
+      html = `<section class="set fin-push"><h3>Mitteilung bei neuen Buchungen</h3><p class="hint">Wie bei Finanzguru: „Neue Abbuchung: Amazon −25,37 €“ – auch wenn die App geschlossen ist. Das CRM fragt die Banken etwa alle 6 Stunden ab (mehr erlauben die Banken nicht).</p>${hint}</section>`;
+    } else if (push.on && part === 'uebersicht') {
+      html = `<section class="set fin-push"><p class="status" data-status="ok"><i class="sync-dot"></i>Mitteilungen bei neuen Buchungen sind auf diesem Gerät an</p><div class="row-btns left"><button class="btn ghost small" data-act="push-test">Test-Mitteilung</button><button class="btn ghost small danger" data-act="push-off">Ausschalten</button></div></section>`;
+    }
+    if (html && head) head.insertAdjacentHTML('afterend', html);
+  }
+  async function pushOn() {
+    try {
+      if (!('Notification' in window) || !('PushManager' in window)) throw new Error('Dieser Browser kann keine Mitteilungen.');
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { toast('Mitteilungen wurden nicht erlaubt.'); return render(); }
+      const { publicKey } = await crm('GET');
+      const reg = await finReg() || await navigator.serviceWorker.register('fin-sw.js', { scope: './finanzen.html' });
+      let sub = await reg.pushManager.getSubscription();
+      if (sub) await sub.unsubscribe().catch(() => {}); // evtl. mit anderem Schlüssel angemeldet
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlBytes(publicKey) });
+      await crm('POST', { sub: sub.toJSON(), device: deviceLabel() });
+      push.on = true;
+      await crm('POST', { test: sub.endpoint }).catch(() => {});
+      toast('Mitteilungen eingeschaltet – eine Test-Mitteilung ist unterwegs.');
+    } catch (err) { toast('Einschalten fehlgeschlagen: ' + (err && err.message || err)); }
     render();
+  }
+  async function pushOff() {
+    try {
+      const reg = await finReg();
+      const sub = reg && await reg.pushManager.getSubscription();
+      if (sub) { await crm('DELETE', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
+      push.on = false; toast('Mitteilungen auf diesem Gerät ausgeschaltet.');
+    } catch (err) { toast('Ausschalten fehlgeschlagen: ' + (err && err.message || err)); }
+    render();
+  }
+  async function pushTest() {
+    try {
+      const sub = await (await finReg()).pushManager.getSubscription();
+      const r = await crm('POST', { test: sub.endpoint });
+      toast(r.sent ? 'Test-Mitteilung gesendet.' : 'Dieses Gerät ist beim CRM nicht mehr angemeldet – bitte aus- und wieder einschalten.');
+    } catch (err) { toast('Test fehlgeschlagen: ' + (err && err.message || err)); }
   }
 
   document.addEventListener('click', ev => {
@@ -88,7 +155,10 @@
       F.showBookings(b.dataset.date);
       go('uebersicht');
       const h = document.getElementById('fin-buchungen'); if (h) h.scrollIntoView({ block: 'start' });
-    } else if (a === 'notify-on') askNotify();
+    } else if (a === 'notify-on' || a === 'push-on') pushOn();
+    else if (a === 'push-off') pushOff();
+    else if (a === 'push-test') pushTest();
+    else if (a === 'push-later') { lsSet('fin-push-later', String(Date.now() + 14 * 864e5)); render(); }
   });
   window.addEventListener('hashchange', () => { const p = location.hash.slice(1); if (PARTS.includes(p) && p !== part) go(p); });
 
@@ -102,6 +172,7 @@
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { S.sync(); F.pull(); } });
   });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // eigener Bereich nur für finanzen.html (siehe fin-sw.js)
+    navigator.serviceWorker.register('fin-sw.js', { scope: './finanzen.html' }).catch(() => {}).then(pushCheck);
   }
 })();

@@ -2,11 +2,11 @@
 // Beim Installieren wird die ganze App samt Bibliotheken und Schriften auf dem Gerät abgelegt.
 // Eigene Dateien kommen zuerst aus dem Netz (damit Updates sofort ankommen), aber nur, wenn das Netz
 // schnell antwortet; sonst sofort aus dem Zwischenspeicher. Bibliotheken und Schriften kommen direkt aus dem Zwischenspeicher.
-const CACHE = 'tagebuch-v77';
+const CACHE = 'tagebuch-v78';
 const LIBS = ['cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 const SHELL = ['index.html', 'app.js', 'store.js', 'finanzen.js', 'identitaet.js', 'freigabe.js', 'config.js', 'sperre.js', 'style.css', 'geo.js', 'manifest.webmanifest',
   'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png',
-  'finanzen.html', 'fin-app.js', 'fin.webmanifest', 'fin-icon.svg', 'fin-icon-180.png', 'fin-icon-192.png', 'fin-icon-512.png', 'fin-icon-maskable-512.png'];
+  'finanzen.html', 'fin-app.js', 'fin-sw.js', 'fin.webmanifest', 'fin-icon.svg', 'fin-icon-180.png', 'fin-icon-192.png', 'fin-icon-512.png', 'fin-icon-maskable-512.png'];
 const NET_WAIT = 3000; // so lange auf das Netz warten, wenn eine gespeicherte Fassung da ist
 
 // Eigene Dateien ohne ?v=… ablegen, damit immer genau eine (die neueste) Fassung im Speicher liegt.
@@ -51,7 +51,8 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  const own = url.origin === location.origin && url.pathname.startsWith(new URL(self.registration.scope).pathname);
+  // Ordner des Service Workers statt seines Bereichs: fin-sw.js gilt nur für finanzen.html, braucht aber alle Dateien daneben
+  const own = url.origin === location.origin && url.pathname.startsWith(new URL('./', location.href).pathname);
   const lib = LIBS.includes(url.hostname);
   if (!own && !lib) return; // GitHub-API, Kartenkacheln, Ortssuche: nicht zwischenspeichern
   e.respondWith(own ? fromOwn(req) : fromLib(req));
@@ -83,23 +84,27 @@ async function fromOwn(req) {
   return res && res.ok ? res : hit;
 }
 
-// Tägliche Erinnerung: Die Nachricht kommt verschlüsselt vom Zeitplan im Daten-Repo.
+// Mitteilungen: tägliche Erinnerung (verschlüsselt vom Zeitplan im Daten-Repo) und neue Bankbuchungen für die
+// Finanzen-App (vom CRM, mit eigenem Symbol und Ziel ./finanzen.html#uebersicht).
 self.addEventListener('push', e => {
   let data = {};
   try { data = e.data ? e.data.json() : {}; } catch { data = { body: e.data ? e.data.text() : '' }; }
   e.waitUntil(self.registration.showNotification(data.title || 'Daily', {
     body: data.body || 'Es ist noch etwas offen.',
     tag: data.tag || 'daily-erinnerung',
-    icon: 'icon-512.png',
-    badge: 'icon-180.png',
+    icon: data.icon || 'icon-512.png',
+    badge: data.icon ? 'fin-icon-192.png' : 'icon-180.png',
     data: { url: data.url || './' },
   }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   e.waitUntil((async () => {
+    const url = new URL(e.notification.data && e.notification.data.url || './', location.href);
+    const page = p => p.replace(/index\.html$/, '');
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const c of all) if ('focus' in c) return c.focus();
-    return self.clients.openWindow(e.notification.data && e.notification.data.url || './');
+    // Offenes Fenster derselben App nach vorne holen (Daily oder Finanzen), sonst neu öffnen
+    for (const c of all) if ('focus' in c && page(new URL(c.url).pathname) === page(url.pathname)) return c.focus();
+    return self.clients.openWindow(url.href);
   })());
 });
