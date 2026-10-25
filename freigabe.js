@@ -27,7 +27,8 @@
 
   function lsGet(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
-  const token = () => { try { return localStorage.getItem('tb-token'); } catch { return null; } };
+  // Nur ein echter GitHub-Token zählt: das App-Token vom CRM-Login (mm_…) darf nie an GitHub gehen (Audit 25.10.)
+  const token = () => { try { const t = localStorage.getItem('tb-token'); return t && !t.startsWith('mm_') ? t : null; } catch { return null; } };
 
   // ---------- GitHub (Git-Daten-API: viele Dateien in einem Commit) ----------
   const NO_ACCESS = `Der GitHub-Token hat noch keinen Zugriff auf das Repo „${REPO}“. Auf github.com beim Token unter „Repository access“ zusätzlich „${REPO}“ auswählen und bei „Contents“ „Read and write“ lassen. Danach hier erneut versuchen.`;

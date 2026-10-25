@@ -1112,7 +1112,7 @@
         const data = await (await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=de`)).json();
         const feats = (data.features || []).filter(f => f.geometry && f.geometry.coordinates);
         if (!$('#bk-loc-results')) return;
-        res.innerHTML = feats.length ? feats.map(f => `<button type="button" data-act="bk-loc-pick" data-lat="${f.geometry.coordinates[1]}" data-lng="${f.geometry.coordinates[0]}" data-name="${esc(placeName(f.properties))}" data-country="${esc(f.properties.country || '')}" data-wide="${/^(country|state|continent)$/.test(f.properties.type || '') ? 1 : ''}">${ms('location_on')}${esc(placeName(f.properties))}</button>`).join('') : '<p class="hint">Kein Ort gefunden.</p>';
+        res.innerHTML = feats.length ? feats.map(f => `<button type="button" data-act="bk-loc-pick" data-lat="${esc(+f.geometry.coordinates[1])}" data-lng="${esc(+f.geometry.coordinates[0])}" data-name="${esc(placeName(f.properties))}" data-country="${esc(f.properties.country || '')}" data-wide="${/^(country|state|continent)$/.test(f.properties.type || '') ? 1 : ''}">${ms('location_on')}${esc(placeName(f.properties))}</button>`).join('') : '<p class="hint">Kein Ort gefunden.</p>';
       } catch { res.innerHTML = '<p class="hint">Die Ortssuche ist gerade nicht erreichbar.</p>'; }
     });
   }
@@ -1774,7 +1774,7 @@
       const data = await res.json();
       const feats = (data.features || []).filter(f => f.geometry && f.geometry.coordinates);
       if (!$('#ed-loc-results')) return;
-      box.innerHTML = feats.length ? feats.map(f => `<button data-act="ed-loc-pick" data-lat="${f.geometry.coordinates[1]}" data-lng="${f.geometry.coordinates[0]}" data-name="${esc(placeName(f.properties))}">${ms('location_on')}${esc(placeName(f.properties))}</button>`).join('')
+      box.innerHTML = feats.length ? feats.map(f => `<button data-act="ed-loc-pick" data-lat="${esc(+f.geometry.coordinates[1])}" data-lng="${esc(+f.geometry.coordinates[0])}" data-name="${esc(placeName(f.properties))}">${ms('location_on')}${esc(placeName(f.properties))}</button>`).join('')
         : '<p class="hint">Kein Ort gefunden.</p>';
     } catch { box.innerHTML = '<p class="hint">Die Ortssuche ist gerade nicht erreichbar.</p>'; }
   }
