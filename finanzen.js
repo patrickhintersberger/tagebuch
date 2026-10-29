@@ -913,6 +913,56 @@
     });
     return hide;
   }
+  // Bankverwaltung (gespiegelt mit CRM → Bank → Daily, ein Speicherort im CRM): /api/daily/banks mit demselben
+  // Schlüssel. Verbinden/Erneuern führt zur Bank (photoTAN) und kommt mit ?bank=ok bzw. ?bankfehler=… hierher zurück.
+  const banksUrl = () => { const c = bankCfg(); return c && c.url && c.key ? c.url.replace(/\/finance\/?$/, '/banks') : null; };
+  async function banksApi(method, body, query) {
+    const res = await fetch(banksUrl() + (query || ''), { method, cache: 'no-store', headers: { Authorization: 'Bearer ' + bankCfg().key, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 404 && !data.error) throw new Error('Das CRM kennt die Bankverwaltung noch nicht.');
+    if (!res.ok) throw new Error(data.error || 'Das CRM antwortet mit Fehler ' + res.status + '.');
+    return data;
+  }
+  function loadBanks() {
+    if (!banksUrl() || ui.banksLoading) return;
+    ui.banksLoading = true;
+    banksApi('GET').then(d => { ui.banks = d; ui.banksErr = ''; }).catch(e => { ui.banksErr = e.message; }).finally(() => { ui.banksLoading = false; rerender(); });
+  }
+  function loadBankChoices(kind) {
+    ui.bankPick = { kind, list: null };
+    rerender();
+    banksApi('GET', null, '?banks=' + kind).then(d => { if (ui.bankPick && ui.bankPick.kind === kind) ui.bankPick.list = d.banks || []; }).catch(e => { ui.bankPick = null; ui.msg = e.message; }).finally(rerender);
+  }
+  // Rückkehr von der Bank: Meldung zeigen, Adresse aufräumen, neue Buchungen holen
+  {
+    const q = new URLSearchParams(location.search);
+    if (q.has('bank') || q.has('bankfehler')) {
+      ui.msg = q.has('bankfehler') ? 'Bank nicht verbunden: ' + q.get('bankfehler') : 'Bank verbunden – die Buchungen werden geholt.';
+      history.replaceState(null, '', location.pathname + location.hash);
+      if (!q.has('bankfehler')) setTimeout(() => pullBank(true).then(n => { ui.msg = n == null ? ui.msg : `Bank verbunden: ${n} Buchungen übernommen.`; ui.banks = null; rerender(); }), 1500);
+    }
+  }
+  function banksHtml() {
+    if (!banksUrl()) return '';
+    if (!ui.banks && !ui.banksErr) { loadBanks(); return '<h4>Banken</h4><p class="hint">Lädt die Verbindungen aus dem CRM …</p>'; }
+    if (ui.banksErr) return `<h4>Banken</h4><p class="fin-msg bad">${esc(ui.banksErr)}</p><div class="row-btns left"><button class="btn ghost small" data-fin="banks-reload">Nochmal versuchen</button></div>`;
+    const daysLeft = v => v ? Math.ceil((Date.parse(v) - Date.now()) / 864e5) : null;
+    const status = (v, last, err) => {
+      const d = daysLeft(v);
+      return [d == null ? '' : d > 0 ? `Freigabe noch ${d} Tage` : 'Freigabe abgelaufen', last ? 'abgerufen ' + new Date(last).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '', err ? 'Fehler: ' + esc(err) : ''].filter(Boolean).join(' · ');
+    };
+    const { links = [], business } = ui.banks;
+    const pick = ui.bankPick;
+    return `<h4>Banken</h4><p class="hint">Dieselben Verbindungen wie im CRM unter Bank → Daily. Was du hier verbindest oder trennst, gilt dort auch.</p>
+      <div class="fin-bank-accs">${links.map(l => { const d = daysLeft(l.validUntil); return `<div class="fin-bank-acc"><div><b>${esc(l.bank)} · ${l.psuType === 'business' ? 'geschäftlich' : 'privat'}</b><small>${esc(l.accounts.join(', ') || 'kein Konto freigegeben')}</small><small>${status(l.validUntil, l.lastSync, l.lastError)}</small></div>
+        <span class="row-btns"><button class="btn ${d != null && d <= 14 ? '' : 'ghost '}small" data-fin="bank-renew" data-v="${esc(l.value)}" data-k="${esc(l.psuType)}">${ms('autorenew')} Freigabe erneuern</button><button class="btn ghost small danger" data-fin="bank-off" data-id="${esc(l.id)}" data-b="${esc(l.bank)}">Trennen</button></span></div>`; }).join('')}
+      ${business ? `<div class="fin-bank-acc"><div><b>${esc(business.bank)} · Geschäftskonto (Rechnungsabgleich)</b><small>${esc(business.accounts.join(', '))}</small><small>${status(business.validUntil, business.lastSync, business.lastError)} · verwalten im CRM unter Bank</small></div></div>` : ''}</div>
+      ${pick ? `<form class="fin-split" data-fin-form="bank-connect"><span>Bank verbinden</span>
+          <select name="kind" data-fin="bank-kind"><option value="personal"${pick.kind === 'personal' ? ' selected' : ''}>privat</option><option value="business"${pick.kind === 'business' ? ' selected' : ''}>geschäftlich</option></select>
+          ${pick.list ? `<input name="bank" list="fin-bank-list" placeholder="Bank suchen, z. B. PayPal" required autocomplete="off" style="flex:1 1 200px"><datalist id="fin-bank-list">${pick.list.map(b => `<option value="${esc(b.label)}">`).join('')}</datalist>
+          <button class="btn small">Weiter zur Bank</button>` : '<span>Lädt die Bankliste …</span>'}<button type="button" class="btn ghost small" data-fin="bank-pick-close">Abbrechen</button></form>`
+        : `<div class="row-btns left"><button class="btn ghost small" data-fin="bank-pick">${ms('add')} Bank verbinden</button></div>`}`;
+  }
   function bankBox() {
     const cfg = bankCfg() || {};
     const st = JSON.parse(localStorage.getItem('tb-bank-status') || '{}');
@@ -920,16 +970,17 @@
     const fmtDT = ms => new Date(ms).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
     const accs = st.accounts || [];
     return `<details class="set fin-assets fin-bank"${!cfg.key || st.error ? ' open' : ''}><summary>${ms('sync')} Automatischer Bankabruf${cfg.key ? (st.error ? ' · Fehler' : st.at ? ' · ' + fmtDT(st.at) : '') : ' · nicht eingerichtet'}</summary>
-      <p class="hint">Commerzbank, HypoVereinsbank und Amex kommen über dein CRM (Bank → „Bankabruf für Daily“). Dort verbindest du die Banken und erzeugst den Schlüssel. Daily holt die Buchungen beim Öffnen der Finanzen selbst ab.</p>
+      <p class="hint">Die Buchungen kommen über dein CRM. Den Schlüssel erzeugst du einmal im CRM (Bank → „Bankabruf für Daily“), danach verbindest und erneuerst du die Banken hier unten. Die App holt die Buchungen beim Öffnen selbst ab.</p>
       ${st.error ? `<p class="fin-msg bad">${esc(st.error)}</p>` : ''}
       <form class="fin-bank-form" data-fin-form="bank"><input name="url" type="url" placeholder="Adresse aus dem CRM (…/api/daily/finance)" value="${esc(cfg.url || '')}" autocomplete="off"><input name="key" type="password" placeholder="${cfg.key ? 'Schlüssel gespeichert – zum Ändern neu einfügen' : 'Schlüssel aus dem CRM (dly_…)'}" autocomplete="off"><button class="btn small">Speichern</button></form>
       ${cfg.key ? `<div class="row-btns"><button class="btn ghost small" data-fin="bank-pull">${ms('sync')} Jetzt abrufen</button></div>` : ''}
       ${accs.length ? `<h4>Konten</h4><p class="hint">Ordne jedes Bankkonto dem Konto zu, wie es bisher in Daily heißt. Sonst zählt es als eigenes Konto (Kontostand doppelt).</p><div class="fin-bank-accs">${accs.map(a => {
         const guess = ((cfg.map || {})[a.account]) || '';
         const days = a.validUntil ? Math.ceil((Date.parse(a.validUntil) - Date.now()) / 864e5) : null;
-        return `<div class="fin-bank-acc"><div><b>${esc(a.bank)} · ${esc(a.account)}</b><small>${a.balance != null ? eur(a.balance) + ' · ' : ''}${days != null ? (days > 0 ? `Freigabe noch ${days} Tage` : 'Freigabe abgelaufen – im CRM neu verbinden') : ''}${a.lastError ? ' · Fehler: ' + esc(a.lastError) : ''}</small></div>
+        return `<div class="fin-bank-acc"><div><b>${esc(a.bank)} · ${esc(a.account)}</b><small>${a.balance != null ? eur(a.balance) + ' · ' : ''}${days != null ? (days > 0 ? `Freigabe noch ${days} Tage` : 'Freigabe abgelaufen – unten bei Banken erneuern') : ''}${a.lastError ? ' · Fehler: ' + esc(a.lastError) : ''}</small></div>
           <select data-fin="bank-map" data-acc="${esc(a.account)}"><option value="">Eigenes Konto „${esc(a.account)}“</option>${names.map(n => `<option${n === guess ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>`;
       }).join('')}</div>` : ''}
+      ${banksHtml()}
     </details>`;
   }
 
@@ -1696,7 +1747,22 @@
         rerender();
       }
     }
-    else if (a === 'bank-pull') { ui.msg = 'Rufe die Bankbuchungen ab …'; rerender(); pullBank(true).then(n => { ui.msg = n == null ? '' : `${n} neue Buchungen vom Bankabruf.`; rerender(); }); }
+    else if (a === 'banks-reload') { ui.banks = null; ui.banksErr = ''; rerender(); }
+    else if (a === 'bank-pick') loadBankChoices('personal');
+    else if (a === 'bank-pick-close') { ui.bankPick = null; rerender(); }
+    else if (a === 'bank-renew' || a === 'bank-off') {
+      if (a === 'bank-off' && !confirm(`${b.dataset.b} trennen? Es kommen dann keine neuen Buchungen mehr von dieser Bank (auch nicht im CRM). Bisherige Buchungen bleiben.`)) return;
+      b.disabled = true;
+      banksApi('POST', a === 'bank-renew' ? { action: 'connect', bank: b.dataset.v, psuType: b.dataset.k } : { action: 'disconnect', id: b.dataset.id })
+        .then(r => { if (r.url) location.href = r.url; else { ui.msg = `${b.dataset.b} getrennt.`; ui.banks = null; rerender(); } })
+        .catch(e => { ui.msg = e.message; rerender(); });
+    }
+    else if (a === 'bank-pull') {
+      // erst die Banken über das CRM frisch abfragen (zählt bei der Bank als Abruf), dann die Buchungen holen
+      ui.msg = 'Frage die Banken ab …'; rerender();
+      const ask = banksUrl() ? banksApi('POST', { action: 'sync' }).then(r => r.text).catch(() => '') : Promise.resolve('');
+      ask.then(text => pullBank(true).then(n => { ui.msg = n == null ? text : `${n} neue Buchungen vom Bankabruf.${text ? ' ' + text : ''}`; ui.banks = null; rerender(); }));
+    }
     else if (a === 'rule') {
       const row = b.closest('.fin-row');
       const t = S.finance.find(x => x.id === row.dataset.id);
@@ -1940,9 +2006,21 @@
     pullBank(true).then(n => { ui.msg = n == null ? '' : `Bankabruf eingerichtet: ${n} Buchungen übernommen.`; rerender(); });
     rerender();
   });
+  document.addEventListener('submit', ev => {
+    const f = ev.target.closest && ev.target.closest('[data-fin-form="bank-connect"]');
+    if (!f) return;
+    ev.preventDefault();
+    const list = (ui.bankPick && ui.bankPick.list) || [];
+    const typed = f.bank.value.trim().toLowerCase();
+    const hit = list.find(b => b.label.toLowerCase() === typed) || (list.filter(b => b.label.toLowerCase().includes(typed)).length === 1 ? list.find(b => b.label.toLowerCase().includes(typed)) : null);
+    if (!hit) { ui.msg = list.some(b => b.label.toLowerCase().includes(typed)) ? 'Bitte eine Bank aus der Liste wählen.' : `„${f.bank.value.trim()}“ bietet der Bankabruf nicht an.`; rerender(); return; }
+    f.querySelector('button.btn.small').disabled = true;
+    banksApi('POST', { action: 'connect', bank: hit.value, psuType: ui.bankPick.kind }).then(r => { location.href = r.url; }).catch(e => { ui.msg = e.message; rerender(); });
+  });
   document.addEventListener('change', async ev => {
     const el = ev.target;
     if (!el.closest || !el.closest('.fin') || !el.dataset.fin) return;
+    if (el.dataset.fin === 'bank-kind') { loadBankChoices(el.value); return; }
     if (el.dataset.fin === 'bank-map') {
       const cfg = bankCfg(); if (!cfg) return;
       const acc = el.dataset.acc, before = mapAccount(cfg, acc), after = el.value || acc;
