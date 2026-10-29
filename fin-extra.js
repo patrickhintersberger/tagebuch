@@ -176,9 +176,10 @@
 
   function taxView(main) {
     const d = L.dataSets();
-    const years = [...new Set([ui.taxYear, ...d.tx.map(t => t.date.slice(0, 4))])].sort().reverse();
+    // Steuer nach Zahlungsdatum (paid), nicht nach dem „zählt für“-Monat
+    const years = [...new Set([ui.taxYear, ...d.tx.map(t => (t.paid || t.date).slice(0, 4))])].sort().reverse();
     const marks = taxMarks(), rules = taxRules();
-    const yearTx = d.tx.filter(t => t.date.startsWith(ui.taxYear));
+    const yearTx = d.tx.filter(t => (t.paid || t.date).startsWith(ui.taxYear));
     const items = yearTx.map(t => ({ t, x: taxOf(t, marks, rules) })).filter(i => i.x).sort((a, b) => a.t.date.localeCompare(b.t.date));
     const total = items.reduce((s, i) => s + i.x.a, 0);
     const q = norm(ui.taxQ);

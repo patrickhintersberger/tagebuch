@@ -1016,7 +1016,27 @@
   // Gezählt wird nur der eigene Teil (amount), der volle Betrag bleibt in full. Eine Rückzahlung trägt repay: <Name>
   // und zählt nicht als Einnahme. Kommt das Geld nicht aufs Bankkonto (PayPal, bar), steht es am Anteil selbst:
   // split[i].back = {via: 'PayPal' | 'Bar', a (Cent), d (Datum)}. Offen je Person = Anteile − Rückzahlungen.
+  const fmTag = t => t.fm ? ` · <span class="fin-tag">zählt für ${MONTHS_LONG[+t.fm.slice(5) - 1]}</span>` : '';
   const splitSum = t => (t.split || []).reduce((s, x) => s + (x.a || 0), 0);
+  // „Zählt für“-Monat: Die Buchung behält ihr Zahlungsdatum (paid), die Auswertungen (Übersicht, Jahr, Monatsblatt,
+  // Vermietung) rechnen aber mit dem 1. des Monats, für den sie gilt (date). Von Hand: forMonth 'YYYY-MM' an der Buchung
+  // ('' = Zahlungsmonat erzwingen). Automatisch nur bei Mieteingängen (Kategorie Vermietung): steht ein Monat im
+  // Verwendungszweck („Miete November“), gilt der (nächstliegendes Jahr, höchstens 2 Monate entfernt), sonst ab dem
+  // 20. der Folgemonat. Die Steuermappe bleibt beim Zahlungsdatum.
+  const MON_RE = [/\bjan(uar)?\b/, /\bfeb(ruar)?\b/, /\bm(ä|ae)r(z)?\b/, /\bapr(il)?\b/, /\bmai\b/, /\bjuni?\b/, /\bjuli?\b/, /\baug(ust)?\b/, /\bsep(t(ember)?)?\b/, /\bokt(ober)?\b/, /\bnov(ember)?\b/, /\bdez(ember)?\b/];
+  const RENT_CAT = 'Vermietung';
+  function forMonth(t, cat) {
+    if (t.forMonth != null) return t.forMonth;
+    if (cat !== RENT_CAT || t.amount <= 0 || t.kind === 'summary') return '';
+    const own = t.date.slice(0, 7);
+    const m = MON_RE.findIndex(re => re.test(norm(t.text)));
+    if (m >= 0) {
+      const key = [-1, 0, 1].map(dy => `${+own.slice(0, 4) + dy}-${String(m + 1).padStart(2, '0')}`)
+        .find(k => Math.abs((+k.slice(0, 4) * 12 + +k.slice(5)) - (+own.slice(0, 4) * 12 + +own.slice(5))) <= 2);
+      if (key) return key;
+    }
+    return +t.date.slice(8, 10) >= 20 ? addMonthsKey(own, 1) : '';
+  }
   function enriched() {
     const hide = hiddenBank(S.finance);
     const list = S.finance.filter(t => !hide.has(t.id)), hist = history(list);
@@ -1025,7 +1045,8 @@
       if (t.repay) return { ...t, cat: 'Umbuchung (zählt nicht)', how: 'hand', g: 'skip' };
       const c = categorize(t, hist);
       const share = t.amount < 0 ? splitSum(t) : 0;
-      return { ...t, ...(share ? { full: t.amount, amount: t.amount + share } : {}), cat: c.cat, how: c.how, g: c.cat ? catGroup(c.cat) || t.g : null };
+      const fm = forMonth(t, c.cat), shift = fm && fm !== t.date.slice(0, 7) ? { paid: t.date, date: fm + '-01', fm } : {};
+      return { ...t, ...(share ? { full: t.amount, amount: t.amount + share } : {}), ...shift, cat: c.cat, how: c.how, g: c.cat ? catGroup(c.cat) || t.g : null };
     });
   }
   function debts() {
@@ -1301,7 +1322,7 @@
       const list = [...it.catTx, ...it.links.filter(t => !it.catTx.includes(t))].sort((a, b) => a.date.localeCompare(b.date));
       if (!list.length) return '';
       return `<details class="fin-mtxs"><summary>${list.length} ${list.length === 1 ? 'Buchung' : 'Buchungen'}${it.cat ? ` aus „${esc(it.cat.name)}“` : ''}</summary>
-        ${list.map(t => `<div class="fin-mtx" data-id="${esc(t.id)}"><span>${fmtD(t.date)}</span><span class="fin-mtx-who">${esc(t.payee || t.text || 'Buchung')}${t.account ? `<small>${esc(t.account)}</small>` : ''}</span><b>${eur(-t.amount)}</b>
+        ${list.map(t => `<div class="fin-mtx" data-id="${esc(t.id)}"><span>${fmtD(t.paid || t.date)}</span><span class="fin-mtx-who">${esc(t.payee || t.text || 'Buchung')}${t.account ? `<small>${esc(t.account)}</small>` : ''}</span><b>${eur(-t.amount)}</b>
           <span class="fin-mtx-act">${it.catTx.includes(t) ? `<select data-fin="cat" aria-label="Kategorie von ${esc(t.payee || 'Buchung')}">${catOptions(t.cat)}</select>` : '<small>zugeordnet</small>'}<button class="chip" data-fin="dup" title="Diese Buchung ist doppelt – ausblenden">Doppelt</button></span></div>`).join('')}
         ${it.cat ? '<p class="hint">Gehört eine Buchung nicht dazu, gib ihr eine andere Kategorie. Für dieselbe Firma künftig immer: in der Übersicht „Immer so“.</p>' : ''}</details>`;
     };
@@ -1588,13 +1609,15 @@
     // möglicherweise doppelt: gleicher Betrag innerhalb von 3 Tagen
     const twin = t => shown.some(o => o.id !== t.id && o.amount === t.amount && Math.abs(Date.parse(o.date) - Date.parse(t.date)) <= 3 * 864e5);
     const options = cur => `<option value="">Ohne Kategorie</option>${GROUPS.map(([g, label]) => `<optgroup label="${label}">${CATS.filter(c => c.g === g).map(c => `<option${c.name === cur ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}`;
+    const monOpts = t => { const own = (t.paid || t.date).slice(0, 7);
+      return [-1, 0, 1, 2].map(i => addMonthsKey(own, i)).map(k => `<option value="${k}"${k === (t.fm || own) ? ' selected' : ''}>${k === own ? 'Zahlungsmonat' : 'zählt für'} ${MONTHS_LONG[+k.slice(5) - 1]}</option>`).join(''); };
     const how = { hand: 'von Hand', regel: 'Regel', finanzguru: 'Finanzguru', auto: 'automatisch', bisher: 'wie bisher' };
     const check = P === 'uebersicht' ? toCheck(tx) : [];
     const checkHtml = !check.length ? '' : `<section class="set fin-check" id="fin-check"><header class="fin-check-head"><div><h3>Zu prüfen <span class="fin-badge">${check.length}</span></h3>
         <p class="hint">Neue Bankbuchungen mit vorgeschlagener Kategorie. Stimmt sie, tippe auf den Haken, sonst wähle eine andere.</p></div>
         ${check.some(t => t.cat) ? `<button class="btn small" data-fin="check-all">${ms('check')} Alle Vorschläge passen</button>` : ''}</header>
       <div class="list">${check.map(t => `<div class="fin-row fin-check-row" data-id="${esc(t.id)}">
-        <div class="fin-main"><b>${esc(t.payee || t.text || 'Ohne Namen')}</b><small>${new Date(t.date).toLocaleDateString('de-DE')}${t.account ? ' · ' + esc(t.account) : ''}${t.text && t.payee ? ' · ' + esc(t.text.slice(0, 60)) : ''}</small></div>
+        <div class="fin-main"><b>${esc(t.payee || t.text || 'Ohne Namen')}</b><small>${new Date(t.paid || t.date).toLocaleDateString('de-DE')}${fmTag(t)}${t.account ? ' · ' + esc(t.account) : ''}${t.text && t.payee ? ' · ' + esc(t.text.slice(0, 60)) : ''}</small></div>
         <b class="fin-amt ${t.amount < 0 ? 'neg' : 'pos'}">${eur(t.amount)}</b>
         <div class="fin-cat"><select data-fin="cat" aria-label="Kategorie"${t.cat ? '' : ' class="fin-need"'}>${t.cat ? '' : '<option value="" selected>Bitte zuordnen …</option>'}${options(t.cat).replace('<option value="">Ohne Kategorie</option>', '')}</select>${t.cat ? `<small>${how[t.how] || ''}</small><button class="fin-ok" data-fin="check-ok" aria-label="Kategorie passt" title="Passt">${ms('check')}</button>` : ''}</div>
       </div>`).join('')}</div></section>`;
@@ -1646,10 +1669,11 @@
       <div class="chips"><button class="chip" aria-pressed="${ui.filter === 'open'}" data-fin="filter" data-f="open">Ohne Kategorie (${open.length})</button><button class="chip" aria-pressed="${ui.filter === 'all'}" data-fin="filter" data-f="all">Alle · ${esc(period)}</button>${catF ? `<button class="chip" aria-pressed="true" data-fin="filter" data-f="all" title="Kategorie-Filter aufheben">„${esc(catF)}“ · ${esc(period)} · ${listSrc.length} · ${eur(listSrc.reduce((s, t) => s + t.amount, 0))} ×</button>` : ''}</div>
       ${catF ? '<p class="hint">Stimmt eine Zuordnung nicht, wähle rechts die richtige Kategorie und für künftige Buchungen derselben Firma „Immer so“. „möglicherweise doppelt“: gleicher Betrag innerhalb von 3 Tagen – mit „Doppelt“ ausblenden.</p>' : ''}
       ${shown.length ? `<div class="list fin-list">${shown.map(t => `<div class="fin-row" data-id="${esc(t.id)}">
-          <div class="fin-main"><b>${esc(t.payee || t.text || 'Ohne Namen')}</b><small>${new Date(t.date).toLocaleDateString('de-DE')}${t.account ? ' · ' + esc(t.account) : ''}${t.fgCat ? ' · ' + esc(t.fgCat) : ''}${t.note ? ' · ' + esc(t.note) : ''}${twin(t) ? ' · <span class="fin-twin">möglicherweise doppelt</span>' : ''}</small></div>
+          <div class="fin-main"><b>${esc(t.payee || t.text || 'Ohne Namen')}</b><small>${new Date(t.paid || t.date).toLocaleDateString('de-DE')}${fmTag(t)}${t.account ? ' · ' + esc(t.account) : ''}${t.fgCat ? ' · ' + esc(t.fgCat) : ''}${t.note ? ' · ' + esc(t.note) : ''}${twin(t) ? ' · <span class="fin-twin">möglicherweise doppelt</span>' : ''}</small></div>
           <b class="fin-amt ${t.amount < 0 ? 'neg' : 'pos'}">${eur(t.amount)}${t.full ? `<small>von ${eur(t.full)}</small>` : ''}</b>
           <div class="fin-cat">${t.repay ? `<span class="fin-tag">Rückzahlung von ${esc(t.repay)}</span><button class="chip" data-fin="repay-del">Doch keine Rückzahlung</button>` : `<select data-fin="cat" aria-label="Kategorie">${options(t.cat)}</select>${t.how && t.how !== 'hand' ? `<small>${how[t.how] || ''}</small>` : ''}
           ${t.payee ? `<button class="chip" data-fin="rule" title="Alle Buchungen von „${esc(t.payee)}“ künftig so zuordnen">Immer so</button>` : ''}`}<button class="chip" data-fin="dup" title="Diese Buchung ist doppelt – ausblenden">Doppelt</button>
+          ${t.fm || ui.monOpen === t.id ? `<select class="fin-mon" data-fin="formonth" aria-label="Zählt für Monat">${monOpts(t)}</select>` : `<button class="chip" data-fin="mon-open" title="Buchung in einem anderen Monat zählen (z. B. Miete für den Folgemonat)">Monat</button>`}
           ${t.amount < 0 || t.full ? `<button class="chip" data-fin="split-open" title="Einen Teil übernimmt jemand anderes">Teilen</button>` : !t.repay ? `<button class="chip" data-fin="split-open" title="Jemand zahlt dir seinen Anteil zurück">Rückzahlung</button>` : ''}${fx('rowChips', t)}</div>
           ${fx('rowExtra', t)}
           ${(t.split || []).length ? `<div class="fin-split-tags">${t.split.map((x, i) => `<span class="fin-tag">${esc(x.who)} übernimmt ${eur(x.a)} <button class="fin-x" data-fin="split-del" data-i="${i}" aria-label="Anteil ${esc(x.who)} löschen">×</button></span>${x.g ? '' : x.back ? `<span class="fin-tag">✓ ${eur(x.back.a)} per ${esc(x.back.via)} zurück am ${new Date(x.back.d).toLocaleDateString('de-DE')} <button class="fin-x" data-fin="back-del" data-i="${i}" aria-label="Rückzahlung von ${esc(x.who)} entfernen">×</button></span>` : `<button class="chip" data-fin="back-open" data-i="${i}" title="${esc(x.who)} hat dir das Geld per PayPal oder bar gegeben">Zurückbekommen</button>`}`).join('')}</div>` : ''}
@@ -1801,6 +1825,7 @@
       const ask = banksUrl() ? banksApi('POST', { action: 'sync' }).then(r => r.text).catch(() => '') : Promise.resolve('');
       ask.then(text => pullBank(true).then(n => { ui.msg = n == null ? text : `${n} neue Buchungen vom Bankabruf.${text ? ' ' + text : ''}`; ui.banks = null; rerender(); }));
     }
+    else if (a === 'mon-open') { ui.monOpen = b.closest('.fin-row').dataset.id; rerender(); }
     else if (a === 'check-ok' || a === 'check-all') {
       const ids = a === 'check-ok' ? [b.closest('.fin-row').dataset.id] : [...document.querySelectorAll('.fin-check-row')].map(r => r.dataset.id);
       const cats = new Map(toCheck(enriched()).filter(t => t.cat).map(t => [t.id, t.cat]));
@@ -2146,6 +2171,11 @@
     }
     if (el.dataset.fin === 'fc-tax') { const fc = loadFc(); fc.tax = Math.min(60, Math.max(0, +el.value || 0)); saveFc(fc); rerender(); return; }
     if (el.dataset.fin === 'fc-save') { const fc = loadFc(); fc.save = el.checked; saveFc(fc); rerender(); return; }
+    if (el.dataset.fin === 'formonth') {
+      const t = S.finance.find(x => x.id === el.closest('.fin-row').dataset.id);
+      if (t) { ui.monOpen = null; S.saveFinance([{ ...t, forMonth: el.value === t.date.slice(0, 7) ? '' : el.value }], true); }
+      return;
+    }
     if (el.dataset.fin === 'cat') {
       const t = S.finance.find(x => x.id === el.closest('.fin-row, .fin-mtx').dataset.id);
       if (t) { const n = { ...t }; if (el.value) n.cat = el.value; else delete n.cat; S.saveFinance([n], true); }

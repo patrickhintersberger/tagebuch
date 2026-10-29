@@ -1340,3 +1340,4 @@ img.missing { opacity: .35; }
 .fin-check-row .fin-cat { flex-wrap: nowrap; }
 .fin-check-row .fin-cat select { flex: 1 1 0; min-width: 0; }
 .fin-check-row .fin-cat small { white-space: nowrap; }
+.fin-cat select.fin-mon { flex: 0 1 auto; height: 32px; font-size: 13px; border-radius: 16px; padding: 0 10px; }
