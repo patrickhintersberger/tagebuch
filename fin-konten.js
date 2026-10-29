@@ -70,6 +70,7 @@
         ${cfg.key ? `<button class="btn ghost" data-kt="pull"${open.pulling ? ' disabled' : ''}>${ms('sync')} ${open.pulling ? 'Ruft ab …' : 'Aktualisieren'}</button>` : ''}</header>
       <section class="kt-total"><span>Gesamt</span><b class="${sum(live) < 0 ? 'neg' : ''}">${eur(sum(live))}</b>
         <small>${st.error ? `${ms('warning')} ${esc(st.error)}` : st.at ? `Zuletzt abgeholt ${esc(fmtWhen(st.at))}` : 'Noch kein Bankabruf'}</small></section>
+      ${F.checkCount() ? `<button class="kt-check" data-kt="check"><span class="fin-badge">${F.checkCount()}</span><span>${F.checkCount() === 1 ? 'Buchung' : 'Buchungen'} bitte prüfen</span>${ms('chevron_right')}</button>` : ''}
       ${GROUPS.map(([k, name]) => { const list = live.filter(a => a.blk === k); return list.length ? `<details class="kt-group" open>
         <summary><h2>${name}</h2><span>${eur(sum(list))}</span>${ms('expand_more')}</summary>
         <div class="kt-card">${list.map(row).join('')}</div></details>` : ''; }).join('')}
@@ -85,6 +86,9 @@
     if (b.dataset.kt === 'pull') {
       open.pulling = true; window.TB_FIN_RENDER();
       F.pull().finally(() => { open.pulling = false; window.TB_FIN_RENDER(); });
+    } else if (b.dataset.kt === 'check') {
+      window.TB_FIN_GO('uebersicht');
+      const c = document.getElementById('fin-check'); if (c) c.scrollIntoView({ block: 'start' });
     } else if (b.dataset.kt === 'renew') { // Freigaben erneuern geht im Kasten „Automatischer Bankabruf“ der Übersicht
       location.hash = 'uebersicht'; window.TB_FIN_GO('uebersicht');
     }
@@ -116,6 +120,9 @@
     .kt-renew { border: 0; border-radius: 8px; padding: 4px 9px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
     .kt-renew .ms { font-size: 16px; }
     .kt-old .kt-row { opacity: .6; }
+    .kt-check { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: var(--accent-soft); color: var(--ink); border-radius: var(--radius); padding: 13px 16px; margin: -6px 0 18px; font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+    .kt-check span:nth-child(2) { flex: 1; }
+    .kt-check .ms { color: var(--accent); }
   </style>`);
 
   window.TB_FIN_KONTEN = { view, _test: { accounts } };

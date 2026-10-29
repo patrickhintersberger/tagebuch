@@ -104,8 +104,34 @@
   const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
   const haystack = t => norm(`${t.payee || ''} ${t.text || ''}`);
 
-  /** Kategorie einer Buchung: von Hand gesetzt > eigene Regel > Umbuchung > Finanzguru-Kategorie > Grundregel */
-  function categorize(t) {
+  /** Kategorie einer Buchung: von Hand gesetzt > eigene Regel > Umbuchung > feste Regel > wie bisher (hist) > Finanzguru-Kategorie > Grundregel */
+  // „Wie bisher“: Bankbuchungen ohne Kategorie bekommen die Kategorie, die dieselbe Gegenseite (Name ohne Ziffern,
+  // gleiche Richtung Ein-/Ausgang) bei ihren letzten bis zu 6 Buchungen am häufigsten hatte – egal ob von Hand,
+  // per Regel oder aus Finanzguru. Der Index wird je enriched()-Aufruf einmal gebaut.
+  const payeeKey = t => norm(t.payee || String(t.text || '').split(/\s+/).slice(0, 3).join(' ')).replace(/[^a-zäöüß ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const histKey = t => { const k = payeeKey(t); return k ? (t.amount < 0 ? '-' : '+') + k : ''; };
+  function history(list) {
+    const map = new Map();
+    for (const x of list) {
+      if (x.kind === 'summary' || x.repay) continue;
+      const k = histKey(x), c = k && categorize(x).cat;
+      if (c) (map.get(k) || map.set(k, []).get(k)).push({ id: x.id, d: x.date, c });
+    }
+    return map;
+  }
+  function learned(hist, t) {
+    const prev = (hist.get(histKey(t)) || []).filter(x => x.id !== t.id && x.d <= t.date).sort((a, b) => b.d.localeCompare(a.d)).slice(0, 6);
+    if (!prev.length) return null;
+    const n = {}; prev.forEach(x => { n[x.c] = (n[x.c] || 0) + 1; });
+    return Object.keys(n).sort((a, b) => n[b] - n[a] || prev.findIndex(x => x.c === a) - prev.findIndex(x => x.c === b))[0];
+  }
+  // Zu prüfen (wie die Zahl bei Finanzguru): Bankabruf-Buchungen der letzten 45 Tage, deren Kategorie nur vorgeschlagen
+  // ist (bisher, automatisch) oder fehlt. „Passt“ schreibt die Kategorie fest an die Buchung (dann „von Hand“).
+  const CHECK_DAYS = 45;
+  const toCheck = list => { const from = new Date(Date.now() - CHECK_DAYS * 864e5).toISOString().slice(0, 10);
+    return list.filter(t => String(t.id).startsWith('eb-') && t.date >= from && t.kind !== 'summary' && !['hand', 'regel'].includes(t.how)).sort((a, b) => b.date.localeCompare(a.date)); };
+
+  function categorize(t, hist) {
     if (t.cat) return { cat: t.cat, how: 'hand' };
     const h = haystack(t);
     const r = userRules().find(r => h.includes(norm(r.match)));
@@ -113,6 +139,8 @@
     if (t.transfer) return { cat: 'Umbuchung (zählt nicht)', how: 'finanzguru' };
     const fixed = FIXED_RULES.find(([re]) => re.test(h));
     if (fixed) return { cat: fixed[1], how: 'auto' };
+    const prev = hist && !t.fgCat && learned(hist, t);
+    if (prev) return { cat: prev, how: 'bisher' };
     const fg = norm(t.fgCat);
     if (fg) {
       let cat = FG_SUB[fg] || FG_MAIN[fg.split(' / ')[0]];
@@ -991,10 +1019,11 @@
   const splitSum = t => (t.split || []).reduce((s, x) => s + (x.a || 0), 0);
   function enriched() {
     const hide = hiddenBank(S.finance);
-    return S.finance.filter(t => !hide.has(t.id)).map(t => {
+    const list = S.finance.filter(t => !hide.has(t.id)), hist = history(list);
+    return list.map(t => {
       if (t.kind === 'summary') return { ...t, how: 'numbers', g: catGroup(t.cat) || t.g };
       if (t.repay) return { ...t, cat: 'Umbuchung (zählt nicht)', how: 'hand', g: 'skip' };
-      const c = categorize(t);
+      const c = categorize(t, hist);
       const share = t.amount < 0 ? splitSum(t) : 0;
       return { ...t, ...(share ? { full: t.amount, amount: t.amount + share } : {}), cat: c.cat, how: c.how, g: c.cat ? catGroup(c.cat) || t.g : null };
     });
@@ -1559,7 +1588,16 @@
     // möglicherweise doppelt: gleicher Betrag innerhalb von 3 Tagen
     const twin = t => shown.some(o => o.id !== t.id && o.amount === t.amount && Math.abs(Date.parse(o.date) - Date.parse(t.date)) <= 3 * 864e5);
     const options = cur => `<option value="">Ohne Kategorie</option>${GROUPS.map(([g, label]) => `<optgroup label="${label}">${CATS.filter(c => c.g === g).map(c => `<option${c.name === cur ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}`;
-    const how = { hand: 'von Hand', regel: 'Regel', finanzguru: 'Finanzguru', auto: 'automatisch' };
+    const how = { hand: 'von Hand', regel: 'Regel', finanzguru: 'Finanzguru', auto: 'automatisch', bisher: 'wie bisher' };
+    const check = P === 'uebersicht' ? toCheck(tx) : [];
+    const checkHtml = !check.length ? '' : `<section class="set fin-check" id="fin-check"><header class="fin-check-head"><div><h3>Zu prüfen <span class="fin-badge">${check.length}</span></h3>
+        <p class="hint">Neue Bankbuchungen mit vorgeschlagener Kategorie. Stimmt sie, tippe auf den Haken, sonst wähle eine andere.</p></div>
+        ${check.some(t => t.cat) ? `<button class="btn small" data-fin="check-all">${ms('check')} Alle Vorschläge passen</button>` : ''}</header>
+      <div class="list">${check.map(t => `<div class="fin-row fin-check-row" data-id="${esc(t.id)}">
+        <div class="fin-main"><b>${esc(t.payee || t.text || 'Ohne Namen')}</b><small>${new Date(t.date).toLocaleDateString('de-DE')}${t.account ? ' · ' + esc(t.account) : ''}${t.text && t.payee ? ' · ' + esc(t.text.slice(0, 60)) : ''}</small></div>
+        <b class="fin-amt ${t.amount < 0 ? 'neg' : 'pos'}">${eur(t.amount)}</b>
+        <div class="fin-cat"><select data-fin="cat" aria-label="Kategorie"${t.cat ? '' : ' class="fin-need"'}>${t.cat ? '' : '<option value="" selected>Bitte zuordnen …</option>'}${options(t.cat).replace('<option value="">Ohne Kategorie</option>', '')}</select>${t.cat ? `<small>${how[t.how] || ''}</small><button class="fin-ok" data-fin="check-ok" aria-label="Kategorie passt" title="Passt">${ms('check')}</button>` : ''}</div>
+      </div>`).join('')}</div></section>`;
     const people = Object.keys(debts()).sort();
     const splitForm = t => {
       const full = -(t.full || t.amount);
@@ -1584,7 +1622,7 @@
       <header class="page-head row"><div><h1>${P === 'jahr' ? 'Jahresübersicht' : P === 'vermoegen' ? 'Vermögen' : 'Übersicht'}</h1><p>${P === 'jahr' ? `Einnahmen und Ausgaben je Kategorie und Monat · ${esc(ui.year)}` : P === 'vermoegen' ? 'Konten, Sachwerte und Kredite' : `Einnahmen, Ausgaben und Buchungen · ${esc(period)}`}</p></div>
         ${P === 'uebersicht' ? `<label class="btn ghost fin-import">${ms('upload')} ${ui.busy ? 'Liest ein …' : 'Datei einlesen'}<input type="file" accept=".csv,.xlsx,.xls,text/csv" multiple hidden data-fin="import"></label>` : ''}</header>
       ${ui.msg ? `<p class="fin-msg">${esc(ui.msg)}${ui.undo ? ` <button class="chip" data-fin="undup" data-id="${esc(ui.undo)}">Rückgängig</button>` : ''}</p>` : ''}
-      ${P === 'uebersicht' ? bankBox() + fx('overview') : ''}
+      ${P === 'uebersicht' ? checkHtml + bankBox() + fx('overview') : ''}
       ${!all.length ? `<section class="set"><h3>Noch keine Buchungen</h3><p class="hint">Lies den Finanzguru-Export (Excel) oder eine CSV aus dem Online-Banking über „Datei einlesen“ ein. Mehrfaches Einlesen erzeugt keine doppelten Buchungen.</p></section>` : `
       <div class="chips fin-years">${years.map(y => `<button class="chip" aria-pressed="${y === ui.year}" data-fin="year" data-y="${y}">${y}</button>`).join('')}</div>
       <div class="chips fin-months"><button class="chip" aria-pressed="${ui.month === null}" data-fin="month" data-m="">Ganzes Jahr</button>${MONTHS.map((m, i) => `<button class="chip" aria-pressed="${ui.month === i}" data-fin="month" data-m="${i}">${m}</button>`).join('')}</div>
@@ -1762,6 +1800,13 @@
       ui.msg = 'Frage die Banken ab …'; rerender();
       const ask = banksUrl() ? banksApi('POST', { action: 'sync' }).then(r => r.text).catch(() => '') : Promise.resolve('');
       ask.then(text => pullBank(true).then(n => { ui.msg = n == null ? text : `${n} neue Buchungen vom Bankabruf.${text ? ' ' + text : ''}`; ui.banks = null; rerender(); }));
+    }
+    else if (a === 'check-ok' || a === 'check-all') {
+      const ids = a === 'check-ok' ? [b.closest('.fin-row').dataset.id] : [...document.querySelectorAll('.fin-check-row')].map(r => r.dataset.id);
+      const cats = new Map(toCheck(enriched()).filter(t => t.cat).map(t => [t.id, t.cat]));
+      const upd = ids.filter(id => cats.has(id)).map(id => ({ ...S.finance.find(x => x.id === id), cat: cats.get(id) })).filter(t => t.id);
+      if (upd.length > 1) ui.msg = `${upd.length} Buchungen bestätigt.`;
+      if (upd.length) S.saveFinance(upd, true);
     }
     else if (a === 'rule') {
       const row = b.closest('.fin-row');
@@ -2140,5 +2185,5 @@
   // Bausteine für fin-extra.js
   const lib = { S, esc, ms, eur, MONTHS, MONTHS_LONG, CATS, GROUPS, catGroup, norm, tokens, parseEuro, todayISO, monthEnd, addMonthsKey, monthLabel, dataSets, enriched,
     balanceIndex, acctMeta, acctLabel, worthAt, budgetEntries, perMonth, mpSheet, mpSaved, mpCalc, mpTax, UST_RATE, REVENUE_CAT, ui, rerender };
-  window.TB_FINANZEN = { lib, view, enriched, CATS, debts, debtsHtml, newBank, showBookings, bankCfg, pull: () => pullBank(false).then(n => { if (n) rerender(); return n; }), _test: { parseCSV, toCents, toISO, categorize, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth, mpCalc, mpSheet, loanAt, loanEnd } };
+  window.TB_FINANZEN = { lib, view, enriched, checkCount: () => toCheck(enriched()).length, CATS, debts, debtsHtml, newBank, showBookings, bankCfg, pull: () => pullBank(false).then(n => { if (n) rerender(); return n; }), _test: { parseCSV, toCents, toISO, categorize, history, learned, toCheck, rowsToFinance, balanceIndex, balancesAt, worthAt, parseEuro, forecast, planHits, parseBudgetLines, needed, taxesFor, estTarif, profitLast12, monthStatus, dueInMonth, mpCalc, mpSheet, loanAt, loanEnd } };
 })();

@@ -25,7 +25,11 @@
   function render() {
     document.querySelectorAll('#nav [data-part], #fin-more [data-part]').forEach(b => b.setAttribute('aria-current', b.dataset.part === part ? 'page' : 'false'));
     const more = $('#nav .nav-more'); if (more) more.setAttribute('aria-current', MORE.includes(part) ? 'page' : 'false');
-    const cur = $('#nav [aria-current="page"] span:last-child'); $('#top-title').textContent = cur ? cur.textContent : 'Finanzen';
+    // Zahl wie bei Finanzguru: Bankbuchungen, deren Kategorie noch bestätigt werden will
+    const n = F.checkCount(), ov = $('#nav [data-part="uebersicht"]');
+    ov.querySelectorAll('.fin-badge').forEach(x => x.remove());
+    if (n) ov.insertAdjacentHTML('beforeend', `<i class="fin-badge" title="${n} Buchungen zu prüfen">${n}</i>`);
+    const cur = $('#nav [aria-current="page"] span:not(.ms)'); $('#top-title').textContent = cur ? cur.textContent : 'Finanzen';
     const btn = $('#sync-btn'); btn.dataset.status = S.status; btn.title = S.statusText || '';
     const nb = $('#notify-btn');
     if (nb) nb.hidden = push.on || !F.bankCfg() || !(F.bankCfg() || {}).key;

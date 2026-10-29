@@ -1326,3 +1326,17 @@ img.missing { opacity: .35; }
 .tplform .gl-hrow .gl-w { font-size: 12.5px; color: var(--ink-2); }
 .tplform .gl-hrow .gl-w input { width: 70px; }
 .tplform h4 { margin: 6px 0 0; font-size: 13px; }
+
+/* Finanzen: „Zu prüfen“ (vorgeschlagene Kategorien bestätigen wie bei Finanzguru) */
+.fin-check { padding: 0; overflow: hidden; }
+.fin-check-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 14px 6px; }
+.fin-check-head h3 { display: flex; align-items: center; gap: 8px; }
+.fin-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; line-height: 1; }
+.nav .fin-badge { margin-left: auto; }
+.fin-check .list { border-top: 1px solid var(--line); }
+.fin-ok { flex: none; width: 38px; height: 34px; border: 0; border-radius: 10px; background: var(--ok); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.fin-ok .ms { font-size: 22px; }
+.fin-cat select.fin-need { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.fin-check-row .fin-cat { flex-wrap: nowrap; }
+.fin-check-row .fin-cat select { flex: 1 1 0; min-width: 0; }
+.fin-check-row .fin-cat small { white-space: nowrap; }
