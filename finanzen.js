@@ -935,7 +935,8 @@
 
   // Geteilte Ausgaben (wie „Split“ bei Finanzguru): an der Buchung split: [{who, a (Cent, Anteil des anderen)}].
   // Gezählt wird nur der eigene Teil (amount), der volle Betrag bleibt in full. Eine Rückzahlung trägt repay: <Name>
-  // und zählt nicht als Einnahme. Offen je Person = Anteile − Rückzahlungen.
+  // und zählt nicht als Einnahme. Kommt das Geld nicht aufs Bankkonto (PayPal, bar), steht es am Anteil selbst:
+  // split[i].back = {via: 'PayPal' | 'Bar', a (Cent), d (Datum)}. Offen je Person = Anteile − Rückzahlungen.
   const splitSum = t => (t.split || []).reduce((s, x) => s + (x.a || 0), 0);
   function enriched() {
     const hide = hiddenBank(S.finance);
@@ -954,7 +955,11 @@
     // Anteile/Rückzahlungen, die aus einer Gruppe stammen (x.g, t.rg), zählen über den Gruppen-Saldo unten, nicht doppelt
     for (const t of S.finance) {
       if (hide.has(t.id)) continue;
-      for (const x of t.split || []) { if (x.g) continue; const o = person(x.who); o.owed += x.a; o.items.push({ t, a: x.a }); }
+      for (const x of t.split || []) {
+        if (x.g) continue;
+        const o = person(x.who); o.owed += x.a; o.items.push({ t, a: x.a });
+        if (x.back) { o.paid += x.back.a; o.items.push({ t, a: -x.back.a, repay: true, via: x.back.via, d: x.back.d }); }
+      }
       if (t.repay && !t.rg) { const o = person(t.repay); o.paid += t.amount; o.items.push({ t, a: -t.amount, repay: true }); }
     }
     // Gruppen (wie Splitwise): was laut Ausgleichsvorschlag an mich geht bzw. ich zahlen muss
@@ -1513,6 +1518,16 @@
         <input name="a" inputmode="decimal" placeholder="Betrag" value="${(Math.round(full / 2) / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 })}" required>
         <button type="button" class="chip" data-fin="split-half" data-v="${Math.round(full / 2)}">Hälfte</button><button class="btn small">Teilen</button><button type="button" class="btn ghost small" data-fin="split-close">Abbrechen</button></form>`;
     };
+    // Rückzahlung eines Anteils, die nicht über das Bankkonto kam (PayPal, bar)
+    const backForm = (t, i) => {
+      const x = (t.split || [])[i];
+      if (!x) return '';
+      return `<form class="fin-split" data-fin-form="back" data-i="${i}"><span>${esc(x.who)} hat zurückgegeben per</span>
+        <select name="via"><option>PayPal</option><option>Bar</option></select>
+        <input name="a" inputmode="decimal" aria-label="Betrag" value="${(x.a / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 })}" required style="width:90px">
+        <input name="d" type="date" aria-label="Datum" value="${todayISO()}" required>
+        <button class="btn small">Speichern</button><button type="button" class="btn ghost small" data-fin="back-close">Abbrechen</button></form>`;
+    };
 
     main.innerHTML = `<div class="page fin">
       <header class="page-head row"><div><h1>${P === 'jahr' ? 'Jahresübersicht' : P === 'vermoegen' ? 'Vermögen' : 'Übersicht'}</h1><p>${P === 'jahr' ? `Einnahmen und Ausgaben je Kategorie und Monat · ${esc(ui.year)}` : P === 'vermoegen' ? 'Konten, Sachwerte und Kredite' : `Einnahmen, Ausgaben und Buchungen · ${esc(period)}`}</p></div>
@@ -1548,8 +1563,8 @@
           ${t.payee ? `<button class="chip" data-fin="rule" title="Alle Buchungen von „${esc(t.payee)}“ künftig so zuordnen">Immer so</button>` : ''}`}<button class="chip" data-fin="dup" title="Diese Buchung ist doppelt – ausblenden">Doppelt</button>
           ${t.amount < 0 || t.full ? `<button class="chip" data-fin="split-open" title="Einen Teil übernimmt jemand anderes">Teilen</button>` : !t.repay ? `<button class="chip" data-fin="split-open" title="Jemand zahlt dir seinen Anteil zurück">Rückzahlung</button>` : ''}${fx('rowChips', t)}</div>
           ${fx('rowExtra', t)}
-          ${(t.split || []).length ? `<div class="fin-split-tags">${t.split.map((x, i) => `<span class="fin-tag">${esc(x.who)} übernimmt ${eur(x.a)} <button class="fin-x" data-fin="split-del" data-i="${i}" aria-label="Anteil ${esc(x.who)} löschen">×</button></span>`).join('')}</div>` : ''}
-          ${ui.splitOpen === t.id ? splitForm(t) : ''}
+          ${(t.split || []).length ? `<div class="fin-split-tags">${t.split.map((x, i) => `<span class="fin-tag">${esc(x.who)} übernimmt ${eur(x.a)} <button class="fin-x" data-fin="split-del" data-i="${i}" aria-label="Anteil ${esc(x.who)} löschen">×</button></span>${x.g ? '' : x.back ? `<span class="fin-tag">✓ ${eur(x.back.a)} per ${esc(x.back.via)} zurück am ${new Date(x.back.d).toLocaleDateString('de-DE')} <button class="fin-x" data-fin="back-del" data-i="${i}" aria-label="Rückzahlung von ${esc(x.who)} entfernen">×</button></span>` : `<button class="chip" data-fin="back-open" data-i="${i}" title="${esc(x.who)} hat dir das Geld per PayPal oder bar gegeben">Zurückbekommen</button>`}`).join('')}</div>` : ''}
+          ${ui.splitOpen === t.id ? splitForm(t) : ''}${ui.backOpen && ui.backOpen.id === t.id ? backForm(t, ui.backOpen.i) : ''}
         </div>`).join('')}</div>${listSrc.length > shown.length ? `<p class="hint">Es werden die neuesten 200 von ${listSrc.length} angezeigt.</p>` : ''}` : `<p class="hint">${ui.filter === 'open' ? 'Alle Buchungen haben eine Kategorie.' : 'Keine Buchungen im gewählten Zeitraum.'}</p>`}
       ${P === 'uebersicht' && userRules().length ? `<details class="set fin-rules"><summary>Eigene Regeln (${userRules().length})</summary><div class="list">${userRules().map(r => `<div class="listrow"><span>„${esc(r.match)}“ → ${esc(r.cat)}</span><button class="icon-btn" data-fin="rule-del" data-id="${esc(r.id)}" aria-label="Regel löschen">${ms('delete')}</button></div>`).join('')}</div></details>` : ''}
       ` : ''}`}
@@ -1659,6 +1674,12 @@
     else if (a === 'doc-del') { const n = b.closest('form').dataset.name; ui.docOpen = null; ui.msg = `Vertragslink bei „${n}“ entfernt.`; S.deleteFmeta(`ld-${n}`); }
     else if (a === 'loan-cancel') { ui.loanEdit = null; ui.loanNew = null; rerender(); }
     else if (a === 'loan-del') { const l = loanEntries().find(x => x.id === b.dataset.id); if (l && confirm(`Tilgungsplan „${l.name}“ löschen? Der Kredit zählt dann wieder mit dem letzten Wert von Hand.`)) { ui.msg = `Tilgungsplan „${l.name}“ gelöscht.`; S.deleteFmeta(l.id); } }
+    else if (a === 'back-open') { ui.backOpen = { id: b.closest('.fin-row').dataset.id, i: +b.dataset.i }; ui.splitOpen = null; rerender(); }
+    else if (a === 'back-close') { ui.backOpen = null; rerender(); }
+    else if (a === 'back-del') {
+      const t = S.finance.find(x => x.id === b.closest('.fin-row').dataset.id);
+      if (t) { const n = { ...t, split: (t.split || []).map((x, i) => { if (i !== +b.dataset.i) return x; const y = { ...x }; delete y.back; return y; }) }; S.saveFinance([n], true); }
+    }
     else if (a === 'split-del' || a === 'repay-del') {
       const t = S.finance.find(x => x.id === b.closest('.fin-row').dataset.id);
       if (t) { const n = { ...t }; if (a === 'repay-del') delete n.repay; else { n.split = (t.split || []).filter((_, i) => i !== +b.dataset.i); if (!n.split.length) delete n.split; } S.saveFinance([n], true); }
@@ -1865,6 +1886,20 @@
     S.saveFmeta({ ...(old || {}), type: 'loan', name, principal, start: f.start.value, rate, eff: Number.isFinite(eff) && eff > 0 && eff <= 30 ? eff : undefined, payment, ...(day ? { day } : { day: undefined }) });
   });
   document.addEventListener('submit', ev => {
+    const f = ev.target.closest && ev.target.closest('[data-fin-form="back"]');
+    if (!f) return;
+    ev.preventDefault();
+    const t = S.finance.find(x => x.id === f.closest('.fin-row').dataset.id);
+    const i = +f.dataset.i, x = t && (t.split || [])[i];
+    if (!x) return;
+    const a = Math.abs(parseEuro(f.a.value) || 0);
+    if (!a || a > x.a) { ui.msg = `Der Betrag muss größer als 0 und höchstens ${eur(x.a)} sein.`; rerender(); return; }
+    const via = f.via.value, d = f.d.value || todayISO();
+    ui.backOpen = null;
+    ui.msg = `${eur(a)} per ${via} von ${x.who} zurück – zählt nicht als Einnahme.${a < x.a ? ` Offen bleiben ${eur(x.a - a)}.` : ''}`;
+    S.saveFinance([{ ...t, split: t.split.map((y, j) => j === i ? { ...y, back: { via, a, d } } : y) }], true);
+  });
+  document.addEventListener('submit', ev => {
     const f = ev.target.closest && ev.target.closest('[data-fin-form="split"], [data-fin-form="repay"]');
     if (!f) return;
     ev.preventDefault();
@@ -2014,8 +2049,8 @@
         if (!d.length) return '';
         return `<section class="set fin-debts"><h3>Wer schuldet dir was · offen ${eur(d.reduce((s, [, o]) => s + o.open, 0))}</h3><p class="hint">Aus deinen Gruppen sowie geteilten Bankbuchungen und Rückzahlungen.</p>
           ${d.map(([n, o]) => `<h4>${esc(n)} · ${o.open > 0 ? `schuldet dir ${eur(o.open)}` : o.open < 0 ? `bekommt ${eur(-o.open)} von dir` : 'alles ausgeglichen'}</h4>
-          <div class="list">${o.items.slice(0, 30).map(x => `<div class="listrow"><span>${x.grp ? `Gruppe „${esc(x.grp)}“ · offener Ausgleich` : `${new Date(x.t.date).toLocaleDateString('de-DE')} · ${esc(x.t.payee || (x.t.text || '').split('\n')[0] || 'Buchung')}${x.repay ? ' · Rückzahlung' : ` · Anteil von ${eur(-x.t.amount)}`}`}</span><b class="${x.a < 0 ? 'pos' : ''}">${eur(x.a)}</b></div>`).join('')}</div>`).join('')}
-          <p class="hint">Teilen: in der Buchungsliste bei der Ausgabe auf „Teilen“. Zahlt die Person zurück, bei der Gutschrift auf „Rückzahlung“ – sie zählt dann nicht als Einnahme.</p></section>`;
+          <div class="list">${o.items.slice(0, 30).map(x => `<div class="listrow"><span>${x.grp ? `Gruppe „${esc(x.grp)}“ · offener Ausgleich` : `${new Date(x.t.date).toLocaleDateString('de-DE')} · ${esc(x.t.payee || (x.t.text || '').split('\n')[0] || 'Buchung')}${x.via ? ` · ${esc(x.via)} zurück am ${new Date(x.d).toLocaleDateString('de-DE')}` : x.repay ? ' · Rückzahlung' : ` · Anteil von ${eur(-x.t.amount)}`}`}</span><b class="${x.a < 0 ? 'pos' : ''}">${eur(x.a)}</b></div>`).join('')}</div>`).join('')}
+          <p class="hint">Teilen: in der Buchungsliste bei der Ausgabe auf „Teilen“. Zahlt die Person aufs Bankkonto zurück, bei der Gutschrift auf „Rückzahlung“ – sie zählt dann nicht als Einnahme. Per PayPal oder bar: beim Anteil auf „Zurückbekommen“.</p></section>`;
       }
   // Neue Bankbuchungen seit einem Zeitpunkt (für die Pop-ups der Finanzen-App), ohne erkannte Doppelungen
   function newBank(since) {
