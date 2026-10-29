@@ -13,7 +13,7 @@
   const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* egal */ } };
   const X = window.TB_FIN_EXTRA; // Rückblick, Steuermappe, Belege, Erstattungen, Freiheits-Zahl (fin-extra.js)
-  const PARTS = ['monat', 'uebersicht', 'jahr', 'vermoegen', 'kredite', 'planung', 'vorschau', 'rueckblick', 'steuer', 'gruppen'];
+  const PARTS = ['konten', 'monat', 'uebersicht', 'jahr', 'vermoegen', 'kredite', 'planung', 'vorschau', 'rueckblick', 'steuer', 'gruppen'];
   const MORE = ['jahr', 'kredite', 'planung', 'vorschau', 'rueckblick', 'steuer']; // am Handy hinter „Mehr“
   let part = PARTS.includes(location.hash.slice(1)) ? location.hash.slice(1) : (PARTS.includes(lsGet('fin-part')) ? lsGet('fin-part') : 'monat');
 
@@ -29,7 +29,8 @@
     const btn = $('#sync-btn'); btn.dataset.status = S.status; btn.title = S.statusText || '';
     const nb = $('#notify-btn');
     if (nb) nb.hidden = push.on || !F.bankCfg() || !(F.bankCfg() || {}).key;
-    if (part === 'gruppen') window.TB_FIN_GRUPPEN.view($('#main')); // Gruppen wie Splitwise (fin-gruppen.js)
+    if (part === 'konten') window.TB_FIN_KONTEN.view($('#main')); // Konten-Dashboard wie Finanzguru (fin-konten.js)
+    else if (part === 'gruppen') window.TB_FIN_GRUPPEN.view($('#main')); // Gruppen wie Splitwise (fin-gruppen.js)
     else if (X && X.PARTS.includes(part)) X.view($('#main'), part);
     else F.view($('#main'), part);
     if (X && !X.PARTS.includes(part)) X.leave();
@@ -40,6 +41,7 @@
     if (X) X.maintain();
   }
   window.TB_FIN_RENDER = () => render();
+  window.TB_FIN_GO = p => go(p);
   function go(p) {
     if (part === 'gruppen' && p !== 'gruppen') window.TB_FIN_GRUPPEN.leave();
     part = p; lsSet('fin-part', p);
