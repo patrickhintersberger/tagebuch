@@ -1569,9 +1569,10 @@
     const endOfEnd = new Date(Date.UTC(+endKey.slice(0, 4), +endKey.slice(5, 7), 0)).toISOString().slice(0, 10);
     const asOf = endOfEnd < today ? endOfEnd : today;
     const UST_MON = { JAN: 1, FEB: 2, MAR: 3, MRZ: 3, 'MÄR': 3, APR: 4, MAI: 5, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OKT: 10, OCT: 10, NOV: 11, DEZ: 12, DEC: 12 };
+    const UST_PAY = /UMS\.?\s*ST\.?\s+([A-ZÄ]{3})\.?\s*(\d{2})/i;
     const ustPaid = {}; // 'YYYY-MM' → Zahltag
     for (const t of tx) {
-      const m = t.amount < 0 && /UMS\.?\s*ST\.?\s+([A-ZÄ]{3})\.?\s*(\d{2})/i.exec(`${t.text || ''} ${t.payee || ''}`);
+      const m = t.amount < 0 && UST_PAY.exec(`${t.text || ''} ${t.payee || ''}`);
       const mon = m && UST_MON[m[1].toUpperCase()];
       if (mon) ustPaid[`20${m[2]}-${String(mon).padStart(2, '0')}`] = t.date;
     }
@@ -1598,9 +1599,12 @@
     const estRate = ts.auto ? (p12.profit > 0 ? t12.total / p12.profit : 0) : fcTax / 100;
     const periodProfit = sel.filter(t => t.cat === REVENUE_CAT).reduce((s, t) => s + t.amount, 0) / (1 + UST_RATE)
       + sum(sel.filter(t => t.cat !== 'Steuer'), 'biz'); // Ausgaben sind negativ
+    // Steuerzahlungen im Zeitraum (USt, Vorauszahlungen) kommen aus der Rücklage früherer Monate: zählen nicht als
+    // Ausgabe für „Übrig“. Die ESt/GewSt-Rücklage bleibt trotzdem voll – die Vorauszahlung kann zu niedrig sein.
+    const taxPaid = -sel.filter(t => t.g === 'biz' && t.cat === 'Steuer').reduce((s, t) => s + t.amount, 0);
     const estReserve = Math.max(0, Math.round(periodProfit * estRate));
     const reserve = ustReserve + estReserve;
-    const beforeReserve = income - out - biz;
+    const beforeReserve = income - out - (biz - taxPaid);
     const left = beforeReserve - reserve;
     const rate = income > 0 ? Math.round((left / income) * 100) : null;
     const period = ui.month === null ? ui.year : `${MONTHS_LONG[ui.month]} ${ui.year}`;
@@ -1684,8 +1688,8 @@
       ${P === 'uebersicht' ? `<section class="fin-kpis">
         <div><span>Einnahmen</span><b>${eur0(income)}</b></div>
         <div><span>Ausgaben privat</span><b>${eur0(out)}</b></div>
-        <div><span>Ausgaben geschäftlich</span><b>${eur0(biz)}</b></div>
-        <div title="Umsatzsteuer: aus den Geschäftseinnahmen (Monat des Geldeingangs), die noch nicht ans Finanzamt ging (fällig um den 10. des Folgemonats), minus Vorsteuer aus den Eingangsbelegen im CRM (Monat des Belegdatums). Einkommen- und Gewerbesteuer: auf den Gewinn dieses Zeitraums (Umsatz ohne USt minus geschäftliche Ausgaben ohne Steuerzahlungen), ${ts.auto ? 'mit dem Durchschnittssatz nach Tarif aus den letzten 12 Monaten (Einstellungen unter Vorschau → Steuer-Einstellungen)' : 'pauschal'}. Bereits gezahlte Vorauszahlungen sind nicht abgezogen."><span>Steuerrücklage</span><b>${eur0(reserve)}</b>
+        <div><span>Ausgaben geschäftlich</span><b>${eur0(biz - taxPaid)}</b>${taxPaid ? `<small>ohne Steuerzahlungen ${eur0(taxPaid)} – die kommen aus der Rücklage</small>` : ''}</div>
+        <div title="Umsatzsteuer: aus den Geschäftseinnahmen (Monat des Geldeingangs), die noch nicht ans Finanzamt ging (fällig um den 10. des Folgemonats), minus Vorsteuer aus den Eingangsbelegen im CRM (Monat des Belegdatums). Einkommen- und Gewerbesteuer: auf den Gewinn dieses Zeitraums (Umsatz ohne USt minus geschäftliche Ausgaben ohne Steuerzahlungen), ${ts.auto ? 'mit dem Durchschnittssatz nach Tarif aus den letzten 12 Monaten (Einstellungen unter Vorschau → Steuer-Einstellungen)' : 'pauschal'}. Vorauszahlungen sind bewusst nicht abgezogen (können zu niedrig sein); Steuerzahlungen zählen bei „Übrig“ nicht als Ausgabe, weil sie aus der Rücklage früherer Monate kommen."><span>Steuerrücklage</span><b>${eur0(reserve)}</b>
           <small>${openKeys.length ? `USt ${openKeys.map(k => MONTHS[+k.slice(5, 7) - 1]).join(' + ')} ${eur0(ustOpen)}${vst.cents ? ` − Vorsteuer ${eur0(vst.cents)}` : ''}${vst.loaded ? (vst.missing.length ? ' (Belege vor ' + MONTHS[+vst.missing[vst.missing.length - 1].slice(5, 7) - 1] + ' fehlen)' : '') : ' (Vorsteuer: Belege nicht geladen)'}` : 'USt bezahlt'}<br>ESt + GewSt ${eur0(estReserve)} · ${ts.auto ? `Tarif Ø ${Math.round(estRate * 100)} %` : `pauschal ${fcTax} %`}</small>
           <small class="chips"><button class="chip" aria-pressed="${!!ts.auto}" data-fin="tax-mode" data-v="1">nach Tarif</button><button class="chip" aria-pressed="${!ts.auto}" data-fin="tax-mode" data-v="0">pauschal</button>${ts.auto ? '' : `<label style="white-space:nowrap"><input type="number" min="0" max="60" step="1" value="${fcTax}" data-fin="fc-tax" class="fin-tax" aria-label="Pauschaler Steuersatz in Prozent"> %</label>`}</small></div>
         <div><span>Übrig nach Rücklage</span><b class="${left >= 0 ? 'ok' : 'bad'}">${eur0(left)}</b><small>vor Rücklage ${eur0(beforeReserve)}${rate === null ? '' : ` · Sparquote ${rate} %`}</small></div>
