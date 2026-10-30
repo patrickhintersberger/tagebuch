@@ -61,6 +61,20 @@
       .catch(e => { bel.error = 'Belege aus dem CRM nicht geladen: ' + (e && e.message || e); })
       .finally(() => { bel.loading = false; rerender(); });
   }
+  /** Vorsteuer aus den CRM-Belegen je Monat (Belegdatum = Rechnungseingang). Ohne Privat-Belege, Reverse-Charge
+   *  (USt und Vorsteuer heben sich auf) und Fremdwährung; Gutschriften mindern. Monate vor dem Abrufzeitraum: unbekannt. */
+  function vorsteuer(keys) {
+    loadBelege(false);
+    const from = addDays(belegFrom(), -60).slice(0, 7);
+    const known = keys.filter(k => k >= from);
+    let cents = 0, n = 0;
+    for (const r of bel.list || []) {
+      if (!r.vat || !r.date || r.rc || r.status === 'privat' || (r.cur && r.cur !== 'EUR') || !known.includes(r.date.slice(0, 7))) continue;
+      cents += r.kind === 'gutschrift' ? -Math.abs(r.vat) : r.vat;
+      n++;
+    }
+    return { cents, n, loaded: !!bel.list, missing: bel.list ? keys.filter(k => k < from) : keys };
+  }
   function belegCheck(tx) {
     const start = belegFrom();
     const marks = {};
@@ -505,7 +519,7 @@
 
   window.TB_FIN_EXTRA = {
     PARTS: ['rueckblick', 'steuer'],
-    view, notice, maintain,
+    view, notice, maintain, vorsteuer,
     leave() { ui.part = null; },
     hooks: { overview, wealth: wealthBox, rowChips, rowExtra },
     _test: { belegCheck, refundState, taxOf, freedom, review, monthlyCost, setBelege(list) { bel.list = list; bel.at = Date.now(); bel.error = ''; } },

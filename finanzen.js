@@ -98,7 +98,7 @@
   // Umsatzsteuer: Einnahmen auf dem Geschäftskonto sind brutto. Mit Dauerfristverlängerung wird die Umsatzsteuer eines
   // Monats erst am 10. des übernächsten Monats fällig, am Monatsende sind also der laufende und der Vormonat noch offen.
   const UST_RATE = 0.19;
-  const UST_OPEN_MONTHS = 2;
+  const UST_LOOKBACK = 3; // so viele Monate rückwärts auf noch nicht bezahlte USt prüfen
 
   const userRules = () => S.fmeta.filter(m => m.type === 'rule' && m.match && m.cat);
   const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1560,15 +1560,46 @@
     const biz = -sum(sel, 'biz');
     const saved = -sum(sel, 'save');
     const prop = -sum(sel, 'prop');
-    // Steuerrücklage: Umsatzsteuer in den Geschäftseinnahmen, die am Ende des Zeitraums noch nicht ans Finanzamt ging
+    // Steuerrücklage: Umsatzsteuer aus den Geschäftseinnahmen (Ist-Versteuerung: Monat des Zahlungseingangs),
+    // die am Ende des Zeitraums noch nicht ans Finanzamt ging. Bezahlt = Finanzamt-Buchung „UMS.ST SEP.26“;
+    // ohne erkennbare Buchung gilt der Monat ab dem 10. des Folgemonats als bezahlt (keine Dauerfristverlängerung).
     const endKey = ui.month !== null ? `${ui.year}-${String(ui.month + 1).padStart(2, '0')}`
       : yearRows.reduce((m, t) => (t.date.slice(0, 7) > m ? t.date.slice(0, 7) : m), `${ui.year}-01`);
-    const openKeys = Array.from({ length: UST_OPEN_MONTHS }, (_, i) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const endOfEnd = new Date(Date.UTC(+endKey.slice(0, 4), +endKey.slice(5, 7), 0)).toISOString().slice(0, 10);
+    const asOf = endOfEnd < today ? endOfEnd : today;
+    const UST_MON = { JAN: 1, FEB: 2, MAR: 3, MRZ: 3, 'MÄR': 3, APR: 4, MAI: 5, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OKT: 10, OCT: 10, NOV: 11, DEZ: 12, DEC: 12 };
+    const ustPaid = {}; // 'YYYY-MM' → Zahltag
+    for (const t of tx) {
+      const m = t.amount < 0 && /UMS\.?\s*ST\.?\s+([A-ZÄ]{3})\.?\s*(\d{2})/i.exec(`${t.text || ''} ${t.payee || ''}`);
+      const mon = m && UST_MON[m[1].toUpperCase()];
+      if (mon) ustPaid[`20${m[2]}-${String(mon).padStart(2, '0')}`] = t.date;
+    }
+    const openKeys = Array.from({ length: UST_LOOKBACK }, (_, i) => {
       const d = new Date(Date.UTC(+endKey.slice(0, 4), +endKey.slice(5, 7) - 1 - i, 1));
       return d.toISOString().slice(0, 7);
-    }).reverse();
-    const grossOpen = counted.filter(t => t.cat === 'Gehalt vom Hauptjob' && openKeys.includes(t.date.slice(0, 7))).reduce((s, t) => s + t.amount, 0);
-    const reserve = Math.max(0, Math.round(grossOpen * UST_RATE / (1 + UST_RATE)));
+    }).reverse().filter(k => {
+      const due = new Date(Date.UTC(+k.slice(0, 4), +k.slice(5, 7), 10)).toISOString().slice(0, 10);
+      return !((ustPaid[k] || due) <= asOf);
+    });
+    const grossOpen = counted.filter(t => t.cat === REVENUE_CAT && openKeys.includes(t.date.slice(0, 7))).reduce((s, t) => s + t.amount, 0);
+    const ustOpen = Math.round(grossOpen * UST_RATE / (1 + UST_RATE));
+    // Vorsteuer aus den Eingangsbelegen im CRM für dieselben Monate (z. B. Sami Systems gegen Pflanzhits)
+    const X = window.TB_FIN_EXTRA;
+    const vst = X && X.vorsteuer ? X.vorsteuer(openKeys) : { cents: 0, n: 0, loaded: false, missing: openKeys };
+    const ustReserve = Math.max(0, ustOpen - vst.cents);
+    // Einkommen- und Gewerbesteuer auf den Gewinn des Zeitraums: nach Tarif (Ø-Satz aus den letzten 12 Monaten) oder pauschal
+    const ts0 = taxSettings();
+    const p12 = profitLast12(counted);
+    const rmV = rentalMonth();
+    const ts = { ...ts0, mietgewinn: ts0.mietgewinn == null ? (rmV ? rmV.vv * 12 : p12.rent) : ts0.mietgewinn };
+    const fcTax = loadFc().tax;
+    const t12 = taxesFor(p12.profit, ts);
+    const estRate = ts.auto ? (p12.profit > 0 ? t12.total / p12.profit : 0) : fcTax / 100;
+    const periodProfit = sel.filter(t => t.cat === REVENUE_CAT).reduce((s, t) => s + t.amount, 0) / (1 + UST_RATE)
+      + sum(sel.filter(t => t.cat !== 'Steuer'), 'biz'); // Ausgaben sind negativ
+    const estReserve = Math.max(0, Math.round(periodProfit * estRate));
+    const reserve = ustReserve + estReserve;
     const beforeReserve = income - out - biz;
     const left = beforeReserve - reserve;
     const rate = income > 0 ? Math.round((left / income) * 100) : null;
@@ -1654,7 +1685,9 @@
         <div><span>Einnahmen</span><b>${eur0(income)}</b></div>
         <div><span>Ausgaben privat</span><b>${eur0(out)}</b></div>
         <div><span>Ausgaben geschäftlich</span><b>${eur0(biz)}</b></div>
-        <div title="Umsatzsteuer aus den Geschäftseinnahmen dieser Monate, die noch ans Finanzamt geht (Dauerfristverlängerung). Einkommensteuer-Nachzahlungen sind nicht enthalten."><span>Steuerrücklage</span><b>${eur0(reserve)}</b><small>offene USt ${openKeys.map(k => MONTHS[+k.slice(5, 7) - 1]).join(' + ')}</small></div>
+        <div title="Umsatzsteuer: aus den Geschäftseinnahmen (Monat des Geldeingangs), die noch nicht ans Finanzamt ging (fällig um den 10. des Folgemonats), minus Vorsteuer aus den Eingangsbelegen im CRM (Monat des Belegdatums). Einkommen- und Gewerbesteuer: auf den Gewinn dieses Zeitraums (Umsatz ohne USt minus geschäftliche Ausgaben ohne Steuerzahlungen), ${ts.auto ? 'mit dem Durchschnittssatz nach Tarif aus den letzten 12 Monaten (Einstellungen unter Vorschau → Steuer-Einstellungen)' : 'pauschal'}. Bereits gezahlte Vorauszahlungen sind nicht abgezogen."><span>Steuerrücklage</span><b>${eur0(reserve)}</b>
+          <small>${openKeys.length ? `USt ${openKeys.map(k => MONTHS[+k.slice(5, 7) - 1]).join(' + ')} ${eur0(ustOpen)}${vst.cents ? ` − Vorsteuer ${eur0(vst.cents)}` : ''}${vst.loaded ? (vst.missing.length ? ' (Belege vor ' + MONTHS[+vst.missing[vst.missing.length - 1].slice(5, 7) - 1] + ' fehlen)' : '') : ' (Vorsteuer: Belege nicht geladen)'}` : 'USt bezahlt'}<br>ESt + GewSt ${eur0(estReserve)} · ${ts.auto ? `Tarif Ø ${Math.round(estRate * 100)} %` : `pauschal ${fcTax} %`}</small>
+          <small class="chips"><button class="chip" aria-pressed="${!!ts.auto}" data-fin="tax-mode" data-v="1">nach Tarif</button><button class="chip" aria-pressed="${!ts.auto}" data-fin="tax-mode" data-v="0">pauschal</button>${ts.auto ? '' : `<label style="white-space:nowrap"><input type="number" min="0" max="60" step="1" value="${fcTax}" data-fin="fc-tax" class="fin-tax" aria-label="Pauschaler Steuersatz in Prozent"> %</label>`}</small></div>
         <div><span>Übrig nach Rücklage</span><b class="${left >= 0 ? 'ok' : 'bad'}">${eur0(left)}</b><small>vor Rücklage ${eur0(beforeReserve)}${rate === null ? '' : ` · Sparquote ${rate} %`}</small></div>
       </section>
       ${saved || prop ? `<p class="hint">${[saved ? `Gespart und angelegt: ${eur0(saved)}` : '', prop ? `Immobilie (Kauf & Umbau über Kredit, nicht in den Ausgaben): ${eur0(prop)}` : ''].filter(Boolean).join(' · ')}.</p>` : ''}
@@ -1847,6 +1880,7 @@
     else if (a === 'plans-toggle') ui.plansOpen = !b.closest('details').open;
     else if (a === 'budget-toggle') ui.budgetOpen = !b.closest('details').open;
     else if (a === 'tax-toggle') ui.taxOpen = !b.closest('details').open;
+    else if (a === 'tax-mode') S.saveFmeta({ ...(S.fmeta.find(m => m.id === 'tax-settings') || {}), id: 'tax-settings', type: 'setting', auto: b.dataset.v === '1' });
     else if (a === 'tax-save') {
       const box = b.closest('.fin-taxset');
       const v = k => box.querySelector(`[data-t="${k}"]`);
