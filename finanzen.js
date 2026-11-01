@@ -567,6 +567,23 @@
     const rent = counted.filter(t => inM(t) && t.cat === 'Vermietung').reduce((s, t) => s + t.amount, 0) * scale;
     return { months, revenue: revenue * scale, costs: costs * scale, profit: (revenue - costs) * scale, rent };
   }
+  /** Steuern auf den Gewinn der letzten 12 Monate; rate: Ø-Satz nach Tarif oder pauschal, je nach Einstellung */
+  function profitTax(counted) {
+    const ts0 = taxSettings(), p12 = profitLast12(counted), rmV = rentalMonth();
+    const ts = { ...ts0, mietgewinn: ts0.mietgewinn == null ? (rmV ? rmV.vv * 12 : p12.rent) : ts0.mietgewinn };
+    const t12 = taxesFor(p12.profit, ts);
+    return { ts, p12, t12, rate: ts.auto ? (p12.profit > 0 ? t12.total / p12.profit : 0) : loadFc().tax / 100 };
+  }
+  /** Monatsblatt: Steuer auf offene Rechnungen und Miete. Nach Tarif wird die Jahressteuer aufgeteilt (Steuer ohne Miete → Geschäft, Mehrsteuer durch die Miete → Vermietung), damit nichts doppelt zählt. */
+  function sheetTax(counted, net) {
+    const { ts, p12, t12 } = profitTax(counted);
+    const rm = rentalMonth();
+    const t0 = ts.auto ? taxesFor(p12.profit, { ...ts, mietgewinn: 0 }) : null;
+    const rate = t0 ? (p12.profit > 0 ? t0.total / p12.profit : 0) : mpSettings().rate / 100;
+    const rentRate = !rm ? 0 : t0 ? (ts.mietgewinn ? (t12.total - t0.total) / ts.mietgewinn : 0) : rm.rate / 100;
+    const pct = v => (v * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 });
+    return { taxRes: Math.round(Math.max(0, net) * rate), taxLabel: `${t0 ? 'Tarif ≈ ' : ''}${pct(rate)} %`, vv: rm ? rm.vv : 0, rentTax: rm ? Math.round(rm.vv * rentRate) : 0, rentLabel: `${pct(rentRate)} %` };
+  }
 
   /** Was im Monat nötig ist, damit die Standard-Ausgaben gedeckt sind (Steuern nur auf den Gewinn) */
   function needed(budgets, taxRate, withSave, ts) {
@@ -1244,7 +1261,7 @@
         </form></section>`;
   }
 
-  function sheetView(items, w, meta, openOf) {
+  function sheetView(items, w, meta, openOf, sh) {
     const accs = Object.entries(w.acc).filter(([, a]) => a.bal);
     const blk = b => accs.filter(([n]) => acctBlock(n, meta) === b).sort((x, y) => y[1].bal - x[1].bal);
     const sumAcc = list => list.reduce((s, [, a]) => s + a.bal, 0);
@@ -1264,9 +1281,7 @@
     const inP = posts(['in']), outP = posts(['out', 'save']), bizP = posts(['biz']);
     const o = msOpen();
     const inv = o.inv.reduce((s, x) => s + (x.a || 0), 0), todo = o.todo.reduce((s, x) => s + (x.a || 0), 0);
-    const rate = mpSettings().rate;
-    const net = inv + todo, taxRes = Math.round(Math.max(0, net) * rate / 100);
-    const rm = rentalMonth(); // Steuer auf Mieteinkünfte gehört mit aufs Steuerkonto (negativ = Ersparnis)
+    const net = inv + todo;
     const assets = Object.entries(w.assets).filter(([, a]) => a.amount).sort((x, y) => y[1].amount - x[1].amount);
     const editList = ([l, label]) => {
       const rows = [...o[l], ...Array((ui.msExtra || {})[l] || 0).fill({ n: '', a: 0 })];
@@ -1277,9 +1292,9 @@
     };
 
     return `<div class="ms-grid">
-      ${card('y', 'Einnahmen privat', sumAcc(p) + openSum(inP), p.map(accRow).join('') + inP.map(postRow).join(''), 'Kontostände + noch erwartete Einnahmen')}
+      ${card('y', 'Einnahmen privat', sh.privat, p.map(accRow).join('') + inP.map(postRow).join(''), 'Kontostände + noch erwartete Einnahmen')}
       ${card('r', 'Ausgaben privat', openSum(outP), outP.map(postRow).join(''), 'noch offen')}
-      ${card('y', 'Einnahmen geschäftlich', sumAcc(b) + net - taxRes - (rm ? rm.tax : 0), b.map(accRow).join('') + (net ? row('Offene Rechnungen netto', net) + row(`Voraussichtliche Steuer (${rate} %)`, -taxRes) : '') + (rm && rm.tax ? row(rm.tax > 0 ? 'Steuer auf Mieteinkünfte im Monat' : 'Steuerersparnis Vermietung im Monat', -rm.tax, `≈ ${String(rm.rate).replace('.', ',')} % auf ${eur(rm.vv)} Überschuss, aufs Steuerkonto`) : ''), 'Kontostände + offene Rechnungen − Steuer')}
+      ${card('y', 'Einnahmen geschäftlich', sh.biz, b.map(accRow).join('') + (net ? row('Offene Rechnungen netto', net) + row(`Voraussichtliche Steuer (${sh.taxLabel})`, -sh.taxRes) : '') + (sh.rentTax ? row(sh.rentTax > 0 ? 'Steuer auf Mieteinkünfte im Monat' : 'Steuerersparnis Vermietung im Monat', -sh.rentTax, `≈ ${sh.rentLabel} auf ${eur(sh.vv)} Überschuss, aufs Steuerkonto`) : ''), 'Kontostände + offene Rechnungen − Steuer')}
       ${card('r', 'Ausgaben geschäftlich', openSum(bizP), bizP.map(postRow).join(''), 'noch offen')}
       ${card('g wide', 'Rücklagen & Vermögen', sumAcc(r) + assets.reduce((s, [, a]) => s + a.amount, 0), r.map(accRow).join('') + assets.map(assetRow).join('') + row('Vermögen gesamt', w.total, '', 'tot'))}
       ${(() => {
@@ -1289,7 +1304,7 @@
       })()}
       <section class="ms-card ms-o wide"><header><h3>Offene Rechnungen</h3><b>${eur(net)}</b></header>
         <div class="ms-open">${MS_LISTS.map(editList).join('')}</div>
-        ${net ? `<div class="ms-calc">${row('Netto', net)}${row(`+ USt ${Math.round(UST_RATE * 100)} %`, Math.round(net * UST_RATE))}${row('Gesamt brutto', Math.round(net * (1 + UST_RATE)), '', 'tot')}${row(`− Steuer-Rücklage (${rate} %)`, -taxRes)}${row('Bleibt nach Steuer', net - taxRes, '', 'tot')}</div>` : ''}
+        ${net ? `<div class="ms-calc">${row('Netto', net)}${row(`+ USt ${Math.round(UST_RATE * 100)} %`, Math.round(net * UST_RATE))}${row('Gesamt brutto', Math.round(net * (1 + UST_RATE)), '', 'tot')}${row(`− Steuer-Rücklage (${sh.taxLabel})`, -sh.taxRes)}${row('Bleibt nach Steuer', net - sh.taxRes, '', 'tot')}</div>` : ''}
       </section>
     </div>
     ${accs.length ? `<details class="set fin-assets ms-assign"${ui.msAssignOpen ? ' open' : ''}><summary>Konten den Blöcken zuordnen</summary>
@@ -1298,7 +1313,7 @@
       <form class="ms-newacc" data-fin-form="ms-acc"><input name="name" placeholder="Name" required><select name="blk">${MS_BLOCKS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><input name="bal" inputmode="decimal" placeholder="Stand" required><button class="btn small">Hinzufügen</button></form></details>` : ''}`;
   }
 
-  function monthView(tx, index, meta) {
+  function monthView(tx, counted, index, meta) {
     const today = todayISO();
     const key = today.slice(0, 7);
     const { items, inMonth } = monthStatus(key, tx);
@@ -1313,8 +1328,14 @@
     const openIn = sumG(['in'], openOf);
     const planOut = sumG(['out', 'biz', 'save'], it => it.amount);
     const doneOut = planOut - openOut;
-    const free = w.liquid - w.tax - w.deposits;
-    const left = free + openIn - openOut;
+    // Frei verfügbar = die beiden gelben Blöcke, ohne Rücklagen: Konten + noch erwartete Einnahmen + offene Rechnungen − Steuer
+    const accSum = b => Object.entries(w.acc).reduce((s, [n, a]) => s + (acctBlock(n, meta) === b ? a.bal : 0), 0);
+    const o = msOpen();
+    const net = [...o.inv, ...o.todo].reduce((s, x) => s + (x.a || 0), 0);
+    const st = sheetTax(counted, net);
+    const sh = { ...st, privat: accSum('p') + openIn, biz: accSum('b') + net - st.taxRes - st.rentTax };
+    const free = sh.privat + sh.biz;
+    const left = free - openOut;
     const fmtD = d => new Date(d).toLocaleDateString('de-DE');
     // Woraus sich ein Verbrauch zusammensetzt: Buchungen der Kategorie (mit Kategorie zum Ändern) und zugeordnete Buchungen
     const catOptions = cur => `<option value="">Ohne Kategorie</option>${GROUPS.map(([g, label]) => `<optgroup label="${label}">${CATS.filter(c => c.g === g).map(c => `<option${c.name === cur ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}`;
@@ -1353,13 +1374,13 @@
     const unmatched = inMonth.filter(t => t.amount < 0 && !ignored.has(t.id) && !items.some(it => (it.hit && it.hit.id === t.id) || (it.cat && it.cat.name === t.cat) || it.links.some(l => l.id === t.id)) && t.g !== 'skip' && t.g !== 'prop').sort((a, b) => a.amount - b.amount).slice(0, 20);
     return `<h2 class="ct-h">${MONTHS_LONG[+key.slice(5, 7) - 1]} ${key.slice(0, 4)}</h2>
       <section class="fin-kpis">
-        <div><span>Frei verfügbar heute</span><b>${eur(free)}</b><small>Konten ohne Steuerkonto${w.tax ? ` (${eur(w.tax)})` : ''}</small></div>
+        <div><span>Frei verfügbar heute</span><b>${eur(free)}</b><small>Einnahmen privat + geschäftlich, ohne Rücklagen</small></div>
         <div><span>Schon abgebucht</span><b>${eur(doneOut)}</b><small>von ${eur(planOut)} geplant</small></div>
         <div><span>Noch offen</span><b class="${openOut ? 'bad' : 'ok'}">${eur(openOut)}</b><small>Ausgaben bis Monatsende</small></div>
-        <div><span>Noch erwartet</span><b>${eur(openIn)}</b><small>feste Einnahmen</small></div>
-        <div><span>Übrig zum Monatsende</span><b class="${left >= 0 ? 'ok' : 'bad'}">${eur(left)}</b><small>frei + erwartet − offen</small></div>
+        <div><span>Noch erwartet</span><b>${eur(openIn)}</b><small>feste Einnahmen, in „frei“ schon enthalten</small></div>
+        <div><span>Übrig zum Monatsende</span><b class="${left >= 0 ? 'ok' : 'bad'}">${eur(left)}</b><small>frei − offen</small></div>
       </section>
-      ${sheetView(items, w, meta, openOf)}
+      ${sheetView(items, w, meta, openOf, sh)}
       <h2 class="ct-h ms-h">Abhaken und abgleichen</h2>
       <p class="hint">${last ? `Abgleich mit den Buchungen bis ${fmtD(last)}.` : `Für ${MONTHS_LONG[+key.slice(5, 7) - 1]} sind noch keine Buchungen eingelesen${lastAny ? ` (letzte vom ${fmtD(lastAny)})` : ''}.`} ${bankCfg() && bankCfg().key ? 'Die Buchungen kommen automatisch per Bankabruf aus dem CRM.' : 'Für einen frischen Stand den Finanzguru-Export unter Übersicht → „Datei einlesen“ laden oder unter Übersicht den automatischen Bankabruf einrichten.'} Erkannt wird über ein Suchwort (in den Standard-Ausgaben unter Vorschau) oder den Namen und den Betrag; was nicht erkannt wird, hakst du von Hand ab. Am 1. beginnt jeder Monat wieder offen.</p>
       ${items.length ? groups : `<section class="set"><p class="hint">Noch keine Standard-Posten. Unter Finanzen → Vorschau → „Standard-Ausgaben pro Monat“ anlegen.</p></section>`}
@@ -1522,7 +1543,7 @@
     main.innerHTML = `<div class="page fin">
       <header class="page-head"><div><h1>${title}</h1><p>${sub}</p></div></header>
       ${ui.msg ? `<p class="fin-msg">${esc(ui.msg)}${ui.undo ? ` <button class="chip" data-fin="undup" data-id="${esc(ui.undo)}">Rückgängig</button>` : ''}</p>` : ''}
-      ${part === 'monat' ? monthView(tx, index, meta) : part === 'planung' ? planView(counted) : part === 'kredite' ? loansView(worthAt(index, todayISO(), meta)) : forecastView(counted, index, meta)}
+      ${part === 'monat' ? monthView(tx, counted, index, meta) : part === 'planung' ? planView(counted) : part === 'kredite' ? loansView(worthAt(index, todayISO(), meta)) : forecastView(counted, index, meta)}
     </div>`;
     if (part === 'planung' && ui.mpFocus) {
       const { l, i, k } = ui.mpFocus;
@@ -1590,13 +1611,7 @@
     const vst = X && X.vorsteuer ? X.vorsteuer(openKeys) : { cents: 0, n: 0, loaded: false, missing: openKeys };
     const ustReserve = Math.max(0, ustOpen - vst.cents);
     // Einkommen- und Gewerbesteuer auf den Gewinn des Zeitraums: nach Tarif (Ø-Satz aus den letzten 12 Monaten) oder pauschal
-    const ts0 = taxSettings();
-    const p12 = profitLast12(counted);
-    const rmV = rentalMonth();
-    const ts = { ...ts0, mietgewinn: ts0.mietgewinn == null ? (rmV ? rmV.vv * 12 : p12.rent) : ts0.mietgewinn };
-    const fcTax = loadFc().tax;
-    const t12 = taxesFor(p12.profit, ts);
-    const estRate = ts.auto ? (p12.profit > 0 ? t12.total / p12.profit : 0) : fcTax / 100;
+    const { ts, p12, t12, rate: estRate } = profitTax(counted);
     const periodProfit = sel.filter(t => t.cat === REVENUE_CAT).reduce((s, t) => s + t.amount, 0) / (1 + UST_RATE)
       + sum(sel.filter(t => t.cat !== 'Steuer'), 'biz'); // Ausgaben sind negativ
     // Steuerzahlungen im Zeitraum (USt, Vorauszahlungen) kommen aus der Rücklage früherer Monate: zählen nicht als
