@@ -21,6 +21,10 @@ Persönliche PWA (Vanilla-JS, kein Build): Tagebuch im Diarium-Stil, Gewohnheite
 - `_daten/` (nicht im Git): lokale Importquellen (Finanzguru-Export, Numbers-Jahresübersichten, Vermögen, `identitaet/`). Nicht committen, keine Inhalte in Antworten ausbreiten.
 - Freigaben (zeitlich begrenzte, verschlüsselte Reisetage) landen im Repo `freigaben` (`~/Claude/Freigaben`).
 
+## Videos
+- Ablauf: Video kommt sofort unverändert in den Eintrag und in `pendingVideos`. Nach dem Sync läuft `processVideos` (store.js): komprimieren auf 1080p/4 Mbit/s (`mediabunny.min.js`, Version 1.65.0, Lizenz MPL-2.0), dann als Datei hochladen (PUT mit `video/mp4`). Einstellungen in `config.js`. Klappt das Komprimieren nicht, wird das Original hochgeladen.
+- Über 70 MB gehen Videos nicht in den GitHub-Spiegel (`tagebuch-daten`), sie liegen nur im Docker-Volume auf dem VPS.
+
 ## Stolperfallen
 - Zwei Branches mit gleichem Code-Ursprung: Änderungen für die Live-App immer auf `server`. Vorlagen/Finanzlogik ändern ggf. auch die MCP-Tools in `../MCP-Server/src` (z. B. `daily/finance.ts`).
 - Monatsplanung hat kein MCP-Tool zum Schreiben (Daten in `fmeta` `mp-YYYY-MM`).

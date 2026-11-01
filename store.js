@@ -20,6 +20,7 @@
     fmeta: {},      // id -> Kategorie-Regel bzw. Einstellung der Finanzen, Datei data/fmeta.json
     pending: [],    // Bild-IDs, die noch hochgeladen werden müssen
     pendingThumbs: [], // nur das Vorschaubild muss noch hochgeladen werden (nachträglich erzeugt)
+    pendingVideos: [], // Videos, die noch komprimiert und hochgeladen werden (laufen getrennt vom Sync)
     shas: {},       // Dateischlüssel ('2026', 'templates') -> zuletzt bekannter Stand im Repo
     dirty: [],      // Dateischlüssel mit lokalen Änderungen, die noch hochgeladen werden müssen
     status: 'local', // local | syncing | ok | error | offline | notoken
@@ -81,6 +82,7 @@
       store.fmeta = s.fmeta || {};
       store.pending = s.pending || [];
       store.pendingThumbs = s.pendingThumbs || [];
+      store.pendingVideos = s.pendingVideos || [];
       store.shas = s.shas || {};
       store.dirty = Array.isArray(s.dirty) ? s.dirty : [];
     }
@@ -90,7 +92,7 @@
     });
   }
   function saveLocal() {
-    return idbSet('kv', 'state', { entries: store.entries, templates: store.templates, habits: store.habits, logs: store.logs, push: store.push, bucket: store.bucket, identity: store.identity, finance: store.finance, fmeta: store.fmeta, pending: store.pending, pendingThumbs: store.pendingThumbs, shas: store.shas, dirty: store.dirty });
+    return idbSet('kv', 'state', { entries: store.entries, templates: store.templates, habits: store.habits, logs: store.logs, push: store.push, bucket: store.bucket, identity: store.identity, finance: store.finance, fmeta: store.fmeta, pending: store.pending, pendingThumbs: store.pendingThumbs, pendingVideos: store.pendingVideos, shas: store.shas, dirty: store.dirty });
   }
 
   let saveTimer = null;
@@ -185,11 +187,11 @@
   }
 
   // ---------- GitHub API ----------
-  function gh(method, path, body, accept) {
+  function gh(method, path, body, accept, timeout = 60000) {
     const url = `${repoUrl()}/contents/${path}` + (method === 'GET' ? `?ref=${cfg.branch}` : '');
     // Abbruch nach einer Minute, damit ein hängendes WLAN (z.B. im Flugzeug) die Synchronisation nicht blockiert
     const ctl = new AbortController();
-    setTimeout(() => ctl.abort(), 60000);
+    setTimeout(() => ctl.abort(), timeout);
     return fetch(url, {
       method,
       cache: 'no-store',
@@ -236,7 +238,11 @@
       for (const [dir, key, ext] of [['photos', 'p:' + id, 'jpg'], ['thumbs', 't:' + id, 'jpg'], ['videos', 'v:' + id, 'mp4']]) {
         const blob = await idbGet('blobs', key);
         if (!blob) continue;
-        if (blob.size > cfg.videoUploadMax) continue; // sehr große Videos bleiben nur auf diesem Gerät
+        if (dir === 'videos' && ON_SERVER) { // Komprimieren dauert: läuft getrennt, damit Texte sofort synchronisieren
+          if (!store.pendingVideos.includes(id)) store.pendingVideos.push(id);
+          continue;
+        }
+        if (blob.size > cfg.videoUploadMax) continue; // alte GitHub-Version: sehr große Videos bleiben nur auf diesem Gerät
         const res = await gh('PUT', `${dir}/${id}.${ext}`, { message: `Anhang ${id}`, content: await blobToB64(blob), branch: cfg.branch });
         checkAuth(res);
         if (res.status === 404) throw new Error(ERR.noRepo());
@@ -256,6 +262,119 @@
       store.pendingThumbs = store.pendingThumbs.filter(x => x !== id);
       await saveLocal();
     }
+  }
+
+  // ---------- Videos: erst komprimieren, dann als Datei hochladen ----------
+  const VIDEO_NET_TIMEOUT = 30 * 60000; // große Videos brauchen im Mobilfunk länger als die normale Minute
+  const VIDEO_STALL = 2 * 60000;        // so lange ohne Fortschritt gilt das Komprimieren als hängengeblieben
+  const videoJob = detail => window.dispatchEvent(new CustomEvent('tb-video', { detail }));
+
+  // Liefert die Fassung, die hochgeladen wird. Klappt das Komprimieren nicht, bleibt es beim Original,
+  // damit kein Video verloren geht. Nur wenn die App dabei im Hintergrund war, wird es später neu versucht.
+  async function shrinkVideo(id, blob, label) {
+    if (blob.size < cfg.videoShrinkFrom || typeof VideoEncoder === 'undefined') return blob;
+    let hidden = document.hidden;
+    const onHide = () => { if (document.hidden) hidden = true; };
+    document.addEventListener('visibilitychange', onHide);
+    let conversion = null, stall = null;
+    try {
+      const M = await import('./mediabunny.min.js');
+      const input = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS });
+      const video = await input.getPrimaryVideoTrack();
+      if (!video) return blob;
+      const audio = await input.getPrimaryAudioTrack();
+      const dur = await input.computeDuration();
+      const short = Math.min(video.displayWidth, video.displayHeight);
+      if (short <= cfg.videoShortSide && blob.size * 8 / Math.max(dur, 1) <= cfg.videoBitrate * 1.4) return blob; // ist schon klein genug
+      const scale = Math.min(1, cfg.videoShortSide / short);
+      const even = v => Math.round(v * scale / 2) * 2;
+      const width = even(video.displayWidth), height = even(video.displayHeight);
+      if (!await M.canEncodeVideo('avc', { width, height, bitrate: cfg.videoBitrate })) return blob;
+      const fps = (await video.computePacketStats(120)).averagePacketRate;
+      const target = new M.BufferTarget();
+      const output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target });
+      conversion = await M.Conversion.init({
+        input, output, tracks: 'primary', showWarnings: false,
+        video: { codec: 'avc', width, height, fit: 'fill', bitrate: cfg.videoBitrate, forceTranscode: true, ...(fps > 31 ? { frameRate: 30 } : {}) },
+      });
+      const used = conversion.utilizedTracks;
+      if (!conversion.isValid || !used.some(t => t.isVideoTrack()) || (audio && !used.some(t => t.isAudioTrack()))) return blob; // nie ohne Ton hochladen
+      const kick = () => { clearTimeout(stall); stall = setTimeout(() => conversion.cancel(), VIDEO_STALL); };
+      conversion.onProgress = p => { kick(); videoJob({ text: `${label} wird komprimiert`, pct: Math.round(p * 100) }); };
+      kick();
+      await conversion.execute();
+      if (conversion.state !== 'done' || !target.buffer) return blob; // hängengeblieben und abgebrochen
+      const small = new Blob([target.buffer], { type: 'video/mp4' });
+      if (small.size >= blob.size * 0.9) return blob;
+      await idbSet('blobs', 'v:' + id, small);
+      return small;
+    } catch (e) {
+      console.warn('Video konnte nicht komprimiert werden', e);
+      if (hidden) throw e;
+      return blob;
+    } finally {
+      clearTimeout(stall);
+      document.removeEventListener('visibilitychange', onHide);
+    }
+  }
+
+  async function putVideo(id, blob) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), VIDEO_NET_TIMEOUT);
+    try {
+      return await fetch(`${repoUrl()}/contents/videos/${id}.mp4`, {
+        method: 'PUT', signal: ctl.signal, body: blob,
+        headers: { 'Authorization': `Bearer ${getToken()}`, 'Content-Type': 'video/mp4' },
+      });
+    } finally { clearTimeout(timer); }
+  }
+
+  // Einmalig: Videos über der alten 50-MB-Grenze wurden nie hochgeladen. Wer sie noch auf dem Gerät hat, holt das nach.
+  async function requeueBigVideos() {
+    const flag = 'tb-big-videos-v1';
+    try { if (localStorage.getItem(flag)) return; } catch { return; }
+    for (const e of Object.values(store.entries)) {
+      for (const p of (e && e.photos) || []) {
+        if (p.kind !== 'video' || !(p.size > cfg.videoUploadMax) || store.pendingVideos.includes(p.id)) continue;
+        if (await idbGet('blobs', 'v:' + p.id)) store.pendingVideos.push(p.id);
+      }
+    }
+    try { localStorage.setItem(flag, '1'); } catch {}
+    await saveLocal();
+  }
+
+  let videoRun = null;
+  function processVideos() {
+    if (!ON_SERVER || videoRun) return videoRun;
+    videoRun = (async () => {
+      try {
+        await requeueBigVideos();
+        let done = 0;
+        while (store.pendingVideos.length && getToken() && navigator.onLine && !document.hidden) {
+          const id = store.pendingVideos[0];
+          const label = `Video ${done + 1} von ${done + store.pendingVideos.length}`;
+          const original = await idbGet('blobs', 'v:' + id);
+          if (original) {
+            videoJob({ text: `${label} wird vorbereitet` });
+            const blob = await shrinkVideo(id, original, label);
+            videoJob({ text: `${label} wird hochgeladen` });
+            const res = await putVideo(id, blob);
+            checkAuth(res);
+            // 422 = liegt schon auf dem Server
+            if (!res.ok && res.status !== 422) throw new Error(`Video-Upload fehlgeschlagen (Fehler ${res.status}).`);
+          }
+          store.pendingVideos = store.pendingVideos.filter(x => x !== id);
+          await saveLocal();
+          done++;
+        }
+      } catch (e) {
+        console.warn('Video-Upload unterbrochen', e); // bleibt in der Liste und wird beim nächsten Sync neu versucht
+      } finally {
+        videoRun = null;
+        videoJob(null);
+      }
+    })();
+    return videoRun;
   }
 
   let syncing = null;
@@ -314,6 +433,7 @@
           if (!conflict) break;
         }
         setStatus('ok', 'Synchronisiert ' + new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }));
+        processVideos();
       } catch (e) {
         await saveLocal();
         // Keine Verbindung (Netz weg oder WLAN ohne Internet): kein Fehler, die Änderungen bleiben auf dem Gerät
@@ -471,7 +591,7 @@
     saveSoon();
     return { w: poster.w, h: poster.h, dur: poster.dur };
   }
-  // Videos werden unverändert gespeichert (Diarium liefert sie bereits komprimiert als MP4).
+  // Videos werden zuerst unverändert gespeichert, damit sie sofort zum Eintrag gehören; komprimiert wird vor dem Upload.
   async function addVideo(file) {
     const id = uid();
     const poster = await videoPoster(file);
@@ -493,7 +613,7 @@
     const p = (async () => {
       let blob = await idbGet('blobs', key);
       if (!blob && getToken() && navigator.onLine) {
-        const res = await gh('GET', video ? `videos/${id}.mp4` : `${thumb ? 'thumbs' : 'photos'}/${id}.jpg`, null, 'application/vnd.github.raw');
+        const res = await gh('GET', video ? `videos/${id}.mp4` : `${thumb ? 'thumbs' : 'photos'}/${id}.jpg`, null, 'application/vnd.github.raw', video ? VIDEO_NET_TIMEOUT : undefined);
         if (res.ok) {
           blob = new Blob([await res.arrayBuffer()], { type: video ? 'video/mp4' : 'image/jpeg' });
           await idbSet('blobs', key, blob);

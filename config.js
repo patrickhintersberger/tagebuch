@@ -6,7 +6,10 @@ window.TB_CONFIG = {
   branch: 'main',
   photoMax: 1600,   // längste Kante der gespeicherten Bilder in Pixeln
   thumbMax: 320,    // längste Kante der Vorschaubilder
-  videoUploadMax: 50 * 1024 * 1024, // größere Videos werden nicht ins Repo geladen (GitHub-Grenze)
+  videoUploadMax: 50 * 1024 * 1024, // nur alte GitHub-Version: größere Videos werden nicht ins Repo geladen
+  videoShortSide: 1080,        // kürzere Kante nach dem Komprimieren in Pixeln (1080p)
+  videoBitrate: 4000000,       // Zieldatenrate fürs Bild in Bit pro Sekunde
+  videoShrinkFrom: 20 * 1024 * 1024, // kleinere Videos bleiben unverändert
   // Öffentlicher Schlüssel für die tägliche Erinnerung (Web Push). Der geheime Teil liegt als Secret im Daten-Repo.
   vapidPublicKey: 'BBOC2Vj57CHd3gjoweGKXm_dk7EhqeftLMuzCYzrsD39d9PsTK01NX9xQUxpTJPE6n2qF5zS9KKBMoa2fO2Msps',
 };

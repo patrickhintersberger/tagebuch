@@ -1789,8 +1789,15 @@
     const cur = ed;
     for (const f of files) {
       try {
+        if (isVideo(f) && f.size > 20 * 1024 * 1024) toast('Video wird eingelesen …');
         const meta = isVideo(f) ? await S.addVideo(f) : await S.addPhoto(f);
-        if (ed !== cur) return;
+        if (ed !== cur) {
+          // Editor wurde vorher geschlossen: Das Video gehört trotzdem in den Eintrag
+          if (cur.dropped) return;
+          const saved = S.entry(cur.entry.id) || cur.entry;
+          S.saveEntry({ ...saved, photos: [...(saved.photos || []), meta] });
+          continue;
+        }
         cur.entry.photos.push(meta);
         // Eintrag ohne Ort übernimmt die Geodaten des Bildes
         if (!cur.entry.loc && meta.lat != null) setLoc(meta.lat, meta.lng);
@@ -2254,8 +2261,9 @@
     'lightbox-close': () => closeLightbox(),
     'ed-close': () => closeEditor(),
     'ed-delete': () => {
-      if (ed.isNew && !hasContent(ed.entry)) return closeEditor(true);
+      if (ed.isNew && !hasContent(ed.entry)) { ed.dropped = true; return closeEditor(true); }
       if (!confirm('Diesen Eintrag wirklich löschen?')) return;
+      ed.dropped = true;
       S.deleteEntry(ed.entry.id);
       closeEditor(true);
       toast('Eintrag gelöscht');
@@ -2325,6 +2333,11 @@
   });
   // Beim Verlassen der App den offenen Eintrag sichern
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && ed) commit(); });
+  window.addEventListener('tb-video', ev => {
+    const box = $('#video-job'), d = ev.detail;
+    box.hidden = !d;
+    if (d) box.textContent = `${d.text}${d.pct != null ? ` ${d.pct} %` : ' …'} · App offen lassen`;
+  });
   window.addEventListener('pagehide', () => { if (ed) commit(); });
 
   window.TB_importDiariumFolder = importDiariumFolder;
