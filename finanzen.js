@@ -574,15 +574,15 @@
     const t12 = taxesFor(p12.profit, ts);
     return { ts, p12, t12, rate: ts.auto ? (p12.profit > 0 ? t12.total / p12.profit : 0) : loadFc().tax / 100 };
   }
-  /** Monatsblatt: Steuer auf offene Rechnungen und Miete. Nach Tarif wird die Jahressteuer aufgeteilt (Steuer ohne Miete → Geschäft, Mehrsteuer durch die Miete → Vermietung), damit nichts doppelt zählt. */
-  function sheetTax(counted, net) {
+  /** Monatsblatt: Steuer auf den noch offenen Gewinn (base: Rechnungen − offene Geschäftsausgaben) und die Miete. Nach Tarif wird die Jahressteuer aufgeteilt (Steuer ohne Miete → Geschäft, Mehrsteuer durch die Miete → Vermietung), damit nichts doppelt zählt. */
+  function sheetTax(counted, base) {
     const { ts, p12, t12 } = profitTax(counted);
     const rm = rentalMonth();
     const t0 = ts.auto ? taxesFor(p12.profit, { ...ts, mietgewinn: 0 }) : null;
     const rate = t0 ? (p12.profit > 0 ? t0.total / p12.profit : 0) : mpSettings().rate / 100;
     const rentRate = !rm ? 0 : t0 ? (ts.mietgewinn ? (t12.total - t0.total) / ts.mietgewinn : 0) : rm.rate / 100;
     const pct = v => (v * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 });
-    return { taxRes: Math.round(Math.max(0, net) * rate), taxLabel: `${t0 ? 'Tarif ≈ ' : ''}${pct(rate)} %`, vv: rm ? rm.vv : 0, rentTax: rm ? Math.round(rm.vv * rentRate) : 0, rentLabel: `${pct(rentRate)} %` };
+    return { taxBase: Math.max(0, base), taxRes: Math.round(Math.max(0, base) * rate), taxLabel: `${t0 ? 'Tarif ≈ ' : ''}${pct(rate)} %`, vv: rm ? rm.vv : 0, rentTax: rm ? Math.round(rm.vv * rentRate) : 0, rentLabel: `${pct(rentRate)} %` };
   }
 
   /** Was im Monat nötig ist, damit die Standard-Ausgaben gedeckt sind (Steuern nur auf den Gewinn) */
@@ -1294,7 +1294,7 @@
     return `<div class="ms-grid">
       ${card('y', 'Einnahmen privat', sh.privat, p.map(accRow).join('') + inP.map(postRow).join(''), 'Kontostände + noch erwartete Einnahmen')}
       ${card('r', 'Ausgaben privat', openSum(outP), outP.map(postRow).join(''), 'noch offen')}
-      ${card('y', 'Einnahmen geschäftlich', sh.biz, b.map(accRow).join('') + (net ? row('Offene Rechnungen netto', net) + row(`Voraussichtliche Steuer (${sh.taxLabel})`, -sh.taxRes) : '') + (sh.rentTax ? row(sh.rentTax > 0 ? 'Steuer auf Mieteinkünfte im Monat' : 'Steuerersparnis Vermietung im Monat', -sh.rentTax, `≈ ${sh.rentLabel} auf ${eur(sh.vv)} Überschuss, aufs Steuerkonto`) : ''), 'Kontostände + offene Rechnungen − Steuer')}
+      ${card('y', 'Einnahmen geschäftlich', sh.biz, b.map(accRow).join('') + (net ? row('Offene Rechnungen netto', net) + row(`Voraussichtliche Steuer (${sh.taxLabel})`, -sh.taxRes, `auf ${eur(sh.taxBase)} Gewinn: Rechnungen − offene Geschäftsausgaben`) : '') + (sh.rentTax ? row(sh.rentTax > 0 ? 'Steuer auf Mieteinkünfte im Monat' : 'Steuerersparnis Vermietung im Monat', -sh.rentTax, `≈ ${sh.rentLabel} auf ${eur(sh.vv)} Überschuss, aufs Steuerkonto`) : ''), 'Kontostände + offene Rechnungen − Steuer')}
       ${card('r', 'Ausgaben geschäftlich', openSum(bizP), bizP.map(postRow).join(''), 'noch offen')}
       ${card('g wide', 'Rücklagen & Vermögen', sumAcc(r) + assets.reduce((s, [, a]) => s + a.amount, 0), r.map(accRow).join('') + assets.map(assetRow).join('') + row('Vermögen gesamt', w.total, '', 'tot'))}
       ${(() => {
@@ -1304,7 +1304,7 @@
       })()}
       <section class="ms-card ms-o wide"><header><h3>Offene Rechnungen</h3><b>${eur(net)}</b></header>
         <div class="ms-open">${MS_LISTS.map(editList).join('')}</div>
-        ${net ? `<div class="ms-calc">${row('Netto', net)}${row(`+ USt ${Math.round(UST_RATE * 100)} %`, Math.round(net * UST_RATE))}${row('Gesamt brutto', Math.round(net * (1 + UST_RATE)), '', 'tot')}${row(`− Steuer-Rücklage (${sh.taxLabel})`, -sh.taxRes)}${row('Bleibt nach Steuer', net - sh.taxRes, '', 'tot')}</div>` : ''}
+        ${net ? `<div class="ms-calc">${row('Netto', net)}${row(`+ USt ${Math.round(UST_RATE * 100)} %`, Math.round(net * UST_RATE))}${row('Gesamt brutto', Math.round(net * (1 + UST_RATE)), '', 'tot')}${row(`− Steuer-Rücklage (${sh.taxLabel})`, -sh.taxRes, `auf ${eur(sh.taxBase)} Gewinn`)}${row('Bleibt nach Steuer', net - sh.taxRes, '', 'tot')}</div>` : ''}
       </section>
     </div>
     ${accs.length ? `<details class="set fin-assets ms-assign"${ui.msAssignOpen ? ' open' : ''}><summary>Konten den Blöcken zuordnen</summary>
@@ -1332,11 +1332,12 @@
     const accSum = b => Object.entries(w.acc).reduce((s, [n, a]) => s + (acctBlock(n, meta) === b ? a.bal : 0), 0);
     const o = msOpen();
     const net = [...o.inv, ...o.todo].reduce((s, x) => s + (x.a || 0), 0);
-    const st = sheetTax(counted, net);
+    const openBiz = sumG(['biz'], openOf);
+    const st = sheetTax(counted, net - openBiz);
     const sh = { ...st, privat: accSum('p') + openIn, biz: accSum('b') + net - st.taxRes - st.rentTax };
     const free = accSum('p') + accSum('b');
     const openPriv = sumG(['out', 'save'], openOf);
-    const expected = openIn + net - sumG(['biz'], openOf) - st.taxRes - st.rentTax;
+    const expected = openIn + net - openBiz - st.taxRes - st.rentTax;
     const left = free + expected - openPriv;
     // Vergleich nur über die Konten: offene Rechnungen und Steuer früherer Monate sind nicht gespeichert
     const prevKey = addMonthsKey(key, -1);
