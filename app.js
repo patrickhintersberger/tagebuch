@@ -275,7 +275,7 @@
     return geoLoading;
   }
   const ccCache = new Map();
-  window.TB_GEO = { load: loadGeo, at: (lat, lng) => countryAt(lat, lng), ready: () => !!geo };
+  window.TB_GEO = { load: loadGeo, at: (lat, lng) => countryAt(lat, lng), ready: () => !!geo, stats: () => countryStats() };
   function countryAt(lat, lng) {
     const key = lat.toFixed(2) + ',' + lng.toFixed(2);
     if (ccCache.has(key)) return ccCache.get(key);
@@ -1297,9 +1297,9 @@
   }
 
   // ---------- Rahmen ----------
-  const views = { timeline: viewTimeline, calendar: viewCalendar, memories: viewMemories, attachments: viewAttachments, tags: viewTags, countries: viewCountries, habits: viewHabits, goals: viewGoals, bucket: viewBucket, life: viewLife,
+  const views = { timeline: viewTimeline, calendar: viewCalendar, memories: viewMemories, attachments: viewAttachments, tags: viewTags, countries: viewCountries, rubbel: main => { window.TB_RUBBEL.view(main); ui.built = 'rubbel'; }, habits: viewHabits, goals: viewGoals, bucket: viewBucket, life: viewLife,
     ...Object.fromEntries(Object.keys(window.TB_IDENTITAET.VIEWS).map(k => [k, main => { window.TB_IDENTITAET.view(main, k); ui.built = k; }])), templates: viewTemplates, share: viewShare };
-  const TITLES = { calendar: 'Kalender', timeline: 'Zeitleiste', map: 'Karte', travel: 'Reisekarte', attachments: 'Anhänge', tags: 'Tags', countries: 'Länderzähler', memories: 'An diesem Tag', habits: 'Gewohnheiten', goals: 'Ziele', bucket: 'Bucket-Liste', life: 'Lebenszeit', ...Object.fromEntries(Object.entries(window.TB_IDENTITAET.VIEWS).map(([k, v]) => [k, v[0]])), templates: 'Vorlagen', share: 'Reisen freigeben' };
+  const TITLES = { calendar: 'Kalender', timeline: 'Zeitleiste', map: 'Karte', travel: 'Reisekarte', attachments: 'Anhänge', tags: 'Tags', countries: 'Länderzähler', rubbel: 'Rubbelkarte', memories: 'An diesem Tag', habits: 'Gewohnheiten', goals: 'Ziele', bucket: 'Bucket-Liste', life: 'Lebenszeit', ...Object.fromEntries(Object.entries(window.TB_IDENTITAET.VIEWS).map(([k, v]) => [k, v[0]])), templates: 'Vorlagen', share: 'Reisen freigeben' };
   function render() {
     $$('#nav [data-nav]').forEach(b => b.setAttribute('aria-current', b.dataset.nav === ui.view ? 'page' : 'false'));
     const isMap = ui.view === 'map';

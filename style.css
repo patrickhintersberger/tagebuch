@@ -1345,3 +1345,39 @@ img.missing { opacity: .35; }
 .fin-check-row .fin-cat select { flex: 1 1 0; min-width: 0; }
 .fin-check-row .fin-cat small { white-space: nowrap; }
 .fin-cat select.fin-mon { flex: 0 1 auto; height: 32px; font-size: 13px; border-radius: 16px; padding: 0 10px; }
+
+/* Rubbelkarte: dunkles Poster mit Goldfolie, in beiden Farbmodi gleich */
+.rb-page { max-width: 1100px; }
+.rb-progress { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; margin: -4px 0 14px; }
+.rb-progress b { display: block; height: 100%; min-width: 2px; border-radius: 4px; background: linear-gradient(90deg, #b78a39, #f4e4ae, #bd9140); transition: width .4s; }
+.rb-poster { position: relative; background: #101a27; border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px; overflow: hidden; }
+.rb-svg { display: block; width: 100%; height: auto; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.rb-svg.zoomed { touch-action: none; cursor: grab; }
+.rb-svg path, .rb-svg circle { stroke: #101a27; stroke-width: .5px; vector-effect: non-scaling-stroke; cursor: pointer; transition: fill .25s; }
+.rb-svg .sel { stroke: #fff; stroke-width: 1.5px; }
+.rb-tools { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
+.rb-tools button { width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 10px; background: rgba(255,255,255,.14); color: #fff; }
+.rb-sel { min-height: 60px; display: flex; align-items: center; margin: 12px 2px 16px; }
+.rb-sel .hint { margin: 0; }
+.rb-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.rb-pick > i { font-style: normal; font-size: 30px; line-height: 1; }
+.rb-pick > div { flex: 1; min-width: 0; }
+.rb-pick b { display: block; font-size: 17px; }
+.rb-pick small { display: block; color: var(--ink-2); font-size: 13px; }
+.rb-pick .btn { flex: none; }
+.rb-cont { display: grid; grid-template-columns: minmax(96px, 150px) 1fr 76px; align-items: center; gap: 12px; min-height: 34px; }
+.rb-bar { height: 12px; border-radius: 6px; background: var(--surface-2); overflow: hidden; }
+.rb-bar b { display: block; height: 100%; border-radius: 6px; transition: width .4s; }
+.rb-n { color: var(--ink-2); font-size: 13px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rb-rest { margin-top: 10px; }
+.rb-search { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); margin-bottom: 8px; }
+.rb-list details { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 8px; padding: 0 14px; }
+.rb-list summary { display: flex; justify-content: space-between; align-items: center; min-height: 46px; font-weight: 600; cursor: pointer; list-style: none; }
+.rb-list summary::-webkit-details-marker { display: none; }
+.rb-chips { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 14px; }
+@media (max-width: 560px) {
+  .rb-poster { padding: 6px; }
+  .rb-tools { right: 6px; bottom: 6px; flex-direction: row; }
+  .rb-pick { flex-wrap: wrap; }
+  .rb-pick .btn { width: 100%; }
+}
