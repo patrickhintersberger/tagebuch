@@ -1328,18 +1328,21 @@
     const openIn = sumG(['in'], openOf);
     const planOut = sumG(['out', 'biz', 'save'], it => it.amount);
     const doneOut = planOut - openOut;
-    // Frei verfügbar = die beiden gelben Blöcke, ohne Rücklagen: Konten + noch erwartete Einnahmen + offene Rechnungen − Steuer
+    // Frei verfügbar = was wirklich auf den Konten liegt (privat + geschäftlich, ohne Rücklagen); erwartet = feste Einnahmen + offene Rechnungen netto − geschäftliche Ausgaben − Steuer
     const accSum = b => Object.entries(w.acc).reduce((s, [n, a]) => s + (acctBlock(n, meta) === b ? a.bal : 0), 0);
     const o = msOpen();
     const net = [...o.inv, ...o.todo].reduce((s, x) => s + (x.a || 0), 0);
     const st = sheetTax(counted, net);
     const sh = { ...st, privat: accSum('p') + openIn, biz: accSum('b') + net - st.taxRes - st.rentTax };
-    const free = sh.privat + sh.biz;
-    const left = free - openOut;
-    // Vermögen wie im Bereich „Vermögen“: heute gegen Ende Vormonat, dazu der ganze Vormonat (am Monatsanfang steht der erste Wert noch fast bei 0)
-    const prevKey = addMonthsKey(key, -1), prev2Key = addMonthsKey(key, -2);
-    const worthEnd = k => { const x = worthAt(index, monthEnd(+k.slice(0, 4), +k.slice(5, 7) - 1), meta); return Object.keys(x.acc).length || Object.keys(x.assets).length ? x.total : null; };
-    const nowTotal = worthAt(index, today, meta).total, endPrev = worthEnd(prevKey), endPrev2 = worthEnd(prev2Key);
+    const free = accSum('p') + accSum('b');
+    const openPriv = sumG(['out', 'save'], openOf);
+    const expected = openIn + net - sumG(['biz'], openOf) - st.taxRes - st.rentTax;
+    const left = free + expected - openPriv;
+    // Vergleich nur über die Konten: offene Rechnungen und Steuer früherer Monate sind nicht gespeichert
+    const prevKey = addMonthsKey(key, -1);
+    const prevW = worthAt(index, monthEnd(+prevKey.slice(0, 4), +prevKey.slice(5, 7) - 1), meta);
+    const prevAcc = Object.entries(prevW.acc).filter(([n]) => ['p', 'b'].includes(acctBlock(n, meta)));
+    const endPrev = prevAcc.length ? prevAcc.reduce((s, [, a]) => s + a.bal, 0) : null;
     const delta = (label, v, sub) => `<div><span>${label}</span><b class="${v < 0 ? 'bad' : 'ok'}">${v > 0 ? '+' : ''}${eur(v)}</b><small>${sub}</small></div>`;
     const fmtD = d => new Date(d).toLocaleDateString('de-DE');
     // Woraus sich ein Verbrauch zusammensetzt: Buchungen der Kategorie (mit Kategorie zum Ändern) und zugeordnete Buchungen
@@ -1379,16 +1382,14 @@
     const unmatched = inMonth.filter(t => t.amount < 0 && !ignored.has(t.id) && !items.some(it => (it.hit && it.hit.id === t.id) || (it.cat && it.cat.name === t.cat) || it.links.some(l => l.id === t.id)) && t.g !== 'skip' && t.g !== 'prop').sort((a, b) => a.amount - b.amount).slice(0, 20);
     return `<h2 class="ct-h">${MONTHS_LONG[+key.slice(5, 7) - 1]} ${key.slice(0, 4)}</h2>
       <section class="fin-kpis fin-worth">
-        <div><span>Netto-Vermögen heute</span><b class="${nowTotal >= 0 ? 'ok' : 'bad'}">${eur(nowTotal)}</b><small>alles minus Schulden, wie unter Vermögen</small></div>
-        ${endPrev != null ? delta(`Seit Ende ${MONTHS_LONG[+prevKey.slice(5, 7) - 1]}`, nowTotal - endPrev, `vorher ${eur(endPrev)}`) : ''}
-        ${endPrev != null && endPrev2 != null ? delta(`Im ${MONTHS_LONG[+prevKey.slice(5, 7) - 1]}`, endPrev - endPrev2, `Ende ${MONTHS_LONG[+prev2Key.slice(5, 7) - 1]}: ${eur(endPrev2)}`) : ''}
+        <div><span>Frei verfügbar heute</span><b>${eur(free)}</b><small>Konten privat + geschäftlich, ohne Rücklagen</small></div>
+        ${endPrev != null ? delta(`Seit Ende ${MONTHS_LONG[+prevKey.slice(5, 7) - 1]}`, free - endPrev, `vorher ${eur(endPrev)}`) : ''}
       </section>
-      <section class="fin-kpis">
-        <div><span>Frei verfügbar heute</span><b>${eur(free)}</b><small>Einnahmen privat + geschäftlich, ohne Rücklagen</small></div>
+      <section class="fin-kpis fin-four">
         <div><span>Schon abgebucht</span><b>${eur(doneOut)}</b><small>von ${eur(planOut)} geplant</small></div>
-        <div><span>Noch offen</span><b class="${openOut ? 'bad' : 'ok'}">${eur(openOut)}</b><small>Ausgaben bis Monatsende</small></div>
-        <div><span>Noch erwartet</span><b>${eur(openIn)}</b><small>feste Einnahmen, in „frei“ schon enthalten</small></div>
-        <div><span>Übrig zum Monatsende</span><b class="${left >= 0 ? 'ok' : 'bad'}">${eur(left)}</b><small>frei − offen</small></div>
+        <div><span>Noch offen</span><b class="${openPriv ? 'bad' : 'ok'}">${eur(openPriv)}</b><small>private Ausgaben bis Monatsende</small></div>
+        <div><span>Noch erwartet</span><b>${eur(expected)}</b><small>Einnahmen − geschäftliche Ausgaben − Steuer</small></div>
+        <div><span>Übrig zum Monatsende</span><b class="${left >= 0 ? 'ok' : 'bad'}">${eur(left)}</b><small>frei + erwartet − offen</small></div>
       </section>
       ${sheetView(items, w, meta, openOf, sh)}
       <h2 class="ct-h ms-h">Abhaken und abgleichen</h2>

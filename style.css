@@ -527,7 +527,8 @@ img.missing { opacity: .35; }
 .fin-kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 12px 0 6px; }
 @media (min-width: 640px) { .fin-kpis { grid-template-columns: repeat(3, 1fr); } }
 @media (min-width: 900px) { .fin-kpis { grid-template-columns: repeat(5, 1fr); } }
-@media (min-width: 640px) { .fin-kpis.fin-worth { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 640px) { .fin-kpis.fin-worth { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 900px) { .fin-kpis.fin-four { grid-template-columns: repeat(4, 1fr); } }
 .fin-kpis > div:last-child { grid-column: span 2; }
 @media (min-width: 640px) { .fin-kpis > div:last-child { grid-column: auto; } }
 .fin-kpis > div { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px 14px; display: flex; flex-direction: column; }
