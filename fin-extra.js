@@ -11,7 +11,7 @@
 //    type: 'refund', tx, date, payee, amount, done, credit (Gutschrift), doneAt}. Passende Gutschrift (Händler oder genau
 //    der Betrag, danach, höchstens 180 Tage) wird als erledigt vorgeschlagen.
 // 3. Freiheits-Zahl: frei verfügbar (Konten ohne Steuerkonto, wahlweise plus Anlagen) ÷ übliche Ausgaben im Monat
-//    (Standard-Ausgaben oder Ø der letzten 6 Monate). Einstellungen fmeta 'freedom' {basis, biz, inv: [Namen]}.
+//    (Standard-Ausgaben oder Ø der letzten 6 Monate) minus Mieteinnahmen. Einstellungen fmeta 'freedom' {basis, biz, rent, inv: [Namen]}.
 //    Momentaufnahme des Vermögens je Monat: fmeta {id: 'nw-YYYY-MM', type: 'nwsnap', …}; der laufende Monat wird bei
 //    jeder Änderung überschrieben, so bleibt der Stand zum Monatsende stehen.
 // 4. Steuer-Sammelmappe (privat): Spenden, § 35a, Versicherungen/Vorsorge, Sonstiges. Automatisch über Kategorie,
@@ -232,17 +232,23 @@
 
   // ---------- 3. Freiheits-Zahl und Verlauf ----------
   const INV_RE = /depot|etf|aktie|krypto|crypto|bitcoin|gold|fonds|anlage|trade ?republic|scalable/i;
-  const freeSettings = () => ({ basis: 'list', biz: true, inv: null, ...(meta('freedom') || {}) });
+  const freeSettings = () => ({ basis: 'list', biz: true, rent: true, inv: null, ...(meta('freedom') || {}) });
+  // v = Ausgaben − Mieteinnahmen (die laufen weiter, auch wenn sonst nichts reinkommt); 0 oder weniger = Miete deckt alles
   function monthlyCost(counted, fs) {
+    const res = (gross, rent, n) => ({ gross: Math.round(gross), rent: Math.round(rent), v: Math.round(gross - (fs.rent ? rent : 0)), n });
     if (fs.basis === 'avg') {
       const cur = L.todayISO().slice(0, 7);
       const keys = Array.from({ length: 6 }, (_, i) => L.addMonthsKey(cur, -1 - i)).filter(k => counted.some(t => t.date.startsWith(k)));
-      if (!keys.length) return { v: 0, n: 0 };
-      const sum = counted.filter(t => keys.includes(t.date.slice(0, 7)) && (t.g === 'out' || (fs.biz && t.g === 'biz'))).reduce((s, t) => s - t.amount, 0);
-      return { v: Math.round(sum / keys.length), n: keys.length };
+      if (!keys.length) return res(0, 0, 0);
+      const inK = counted.filter(t => keys.includes(t.date.slice(0, 7)));
+      const sum = inK.filter(t => t.g === 'out' || (fs.biz && t.g === 'biz')).reduce((s, t) => s - t.amount, 0);
+      const rent = inK.filter(t => t.cat === 'Vermietung').reduce((s, t) => s + t.amount, 0);
+      return res(sum / keys.length, Math.max(0, rent / keys.length), keys.length);
     }
-    return { v: Math.round(L.budgetEntries().filter(b => b.g === 'out' || (fs.biz && b.g === 'biz')).reduce((s, b) => s + L.perMonth(b), 0)), n: 0 };
+    const b = L.budgetEntries();
+    return res(b.filter(x => x.g === 'out' || (fs.biz && x.g === 'biz')).reduce((s, x) => s + L.perMonth(x), 0), b.filter(x => x.g === 'in').reduce((s, x) => s + L.perMonth(x), 0), 0);
   }
+  const monthsOf = (free, cost) => !cost.gross ? null : cost.v <= 0 ? Infinity : free / cost.v;
   function freedom(d) {
     const fs = freeSettings();
     const index = L.balanceIndex(d.tx), meta0 = L.acctMeta();
@@ -252,20 +258,20 @@
     const invNames = fs.inv || assets.filter(a => INV_RE.test(a.n)).map(a => a.n);
     const inv = assets.filter(a => invNames.includes(a.n)).reduce((s, a) => s + a.v, 0);
     const cost = monthlyCost(d.counted, fs);
-    return { fs, w, index, meta: meta0, free, inv, invNames, assets, cost, months: cost.v > 0 ? free / cost.v : null, monthsInv: cost.v > 0 ? (free + inv) / cost.v : null };
+    return { fs, w, index, meta: meta0, free, inv, invNames, assets, cost, months: monthsOf(free, cost), monthsInv: monthsOf(free + inv, cost) };
   }
-  const fmtM = m => m == null ? '–' : `${Math.max(0, m).toLocaleString('de-DE', { maximumFractionDigits: 1 })} ${Math.abs(m - 1) < 0.05 ? 'Monat' : 'Monate'}`;
-  const until = m => { if (m == null || m <= 0) return ''; const k = L.addMonthsKey(L.todayISO().slice(0, 7), Math.floor(m)); return `reicht bis etwa ${mLabel(k)}`; };
+  const fmtM = m => m == null ? '–' : m === Infinity ? 'unbegrenzt' : `${Math.max(0, m).toLocaleString('de-DE', { maximumFractionDigits: 1 })} ${Math.abs(m - 1) < 0.05 ? 'Monat' : 'Monate'}`;
+  const until = m => { if (m === Infinity) return 'Miete deckt die Ausgaben'; if (m == null || m <= 0) return ''; const k = L.addMonthsKey(L.todayISO().slice(0, 7), Math.floor(m)); return `reicht bis etwa ${mLabel(k)}`; };
   function history(f) {
     const cur = L.todayISO().slice(0, 7);
     return Array.from({ length: 13 }, (_, i) => L.addMonthsKey(cur, i - 12)).map(k => {
       const s = meta('nw-' + k);
-      if (s) return { k, total: s.total, free: s.free, months: s.cost ? s.free / s.cost : null, snap: true };
+      if (s) return { k, total: s.total, free: s.free, months: s.cost > 0 ? s.free / s.cost : s.cost != null && s.cost <= 0 && s.free > 0 ? Infinity : null, snap: true };
       const end = L.monthEnd(+k.slice(0, 4), +k.slice(5, 7) - 1);
       const w = L.worthAt(f.index, end > L.todayISO() ? L.todayISO() : end, f.meta);
       const any = Object.keys(w.acc).length || Object.keys(w.assets).length;
       const free = w.liquid - w.tax - (w.deposits || 0);
-      return any ? { k, total: w.total, free, months: f.cost.v ? free / f.cost.v : null, snap: false } : null;
+      return any ? { k, total: w.total, free, months: monthsOf(free, f.cost), snap: false } : null;
     }).filter(Boolean);
   }
   function historyChart(rows) {
@@ -294,16 +300,17 @@
     return `<h2 class="ct-h" id="fin-freiheit">Freiheits-Zahl</h2>
       <section class="fin-kpis">
         <div><span>Frei verfügbar</span><b>${eur(f.free)}</b><small>Konten ohne Steuerkonto${f.w.deposits ? ' und Mietkautionen' : ''}</small></div>
-        <div><span>Übliche Ausgaben im Monat</span><b>${eur(f.cost.v)}</b><small>${basisText}${f.fs.biz ? ', privat + geschäftlich' : ', nur privat'}</small></div>
-        <div><span>Reicht für</span><b class="${f.months != null && f.months < 3 ? 'bad' : 'ok'}">${fmtM(f.months)}</b><small>${until(f.months) || (f.cost.v ? '' : 'erst Standard-Ausgaben anlegen')}</small></div>
+        <div><span>${f.fs.rent && f.cost.rent ? 'Fehlt im Monat' : 'Übliche Ausgaben im Monat'}</span><b>${eur(Math.max(0, f.cost.v))}</b><small>${f.fs.rent && f.cost.rent ? `Ausgaben ${eur(f.cost.gross)} − Miete ${eur(f.cost.rent)}; ` : ''}${basisText}${f.fs.biz ? ', privat + geschäftlich' : ', nur privat'}</small></div>
+        <div><span>Reicht für</span><b class="${f.months != null && f.months < 3 ? 'bad' : 'ok'}">${fmtM(f.months)}</b><small>${until(f.months) || (f.cost.gross ? '' : 'erst Standard-Ausgaben anlegen')}</small></div>
         ${f.inv ? `<div><span>Mit Anlagen</span><b class="ok">${fmtM(f.monthsInv)}</b><small>+ ${eur(f.inv)} (${esc(f.invNames.join(', '))})</small></div>` : ''}
       </section>
       <div class="fx-set">
         <span>Ausgaben aus</span><button class="chip" aria-pressed="${f.fs.basis === 'list'}" data-fx="fr-basis" data-v="list">Standard-Ausgaben</button><button class="chip" aria-pressed="${f.fs.basis === 'avg'}" data-fx="fr-basis" data-v="avg">Ø 6 Monate</button>
         <label><input type="checkbox" data-fx="fr-biz"${f.fs.biz ? ' checked' : ''}> geschäftliche Ausgaben mitzählen</label>
+        <label><input type="checkbox" data-fx="fr-rent"${f.fs.rent ? ' checked' : ''}> Mieteinnahmen abziehen</label>
         ${f.assets.length ? `<span>Anlagen dazu:</span>${f.assets.map(a => `<label><input type="checkbox" data-fx="fr-inv" data-name="${esc(a.n)}"${f.invNames.includes(a.n) ? ' checked' : ''}> ${esc(a.n)}</label>`).join('')}` : ''}
       </div>
-      <p class="hint">So viele Monate könntest du mit dem frei verfügbaren Geld leben, wenn nichts mehr reinkommt. Immobilien und Autos zählen nicht, nur was du anhakst (z. B. Depot).</p>
+      <p class="hint">So viele Monate könntest du mit dem frei verfügbaren Geld leben, wenn dein Geschäft nichts mehr bringt. Die Miete läuft weiter und deckt einen Teil (${f.fs.basis === 'avg' ? 'Kategorie „Vermietung“ im Ø' : 'feste Einnahmen aus den Standard-Ausgaben'}). Immobilien und Autos zählen nicht, nur was du anhakst (z. B. Depot).</p>
       ${rows.length ? `<h2 class="ct-h">Netto-Vermögen im Verlauf</h2>${historyChart(rows)}
       <div class="ct-table fin-table fx-table"><table><thead><tr><th>Monat</th><th>Netto-Vermögen</th><th>Veränderung</th><th>Frei verfügbar</th><th>Freiheits-Zahl</th></tr></thead><tbody>
         ${rows.slice().reverse().map((r, i, a) => { const p = a[i + 1]; const diff = p ? r.total - p.total : null;
@@ -488,6 +495,7 @@
       if (v == null) { rerender(); return; }
       S.saveFmeta({ ...(meta(id) || {}), id, type: 'taxmark', tx: el.dataset.tx, k: el.dataset.k, a: Math.abs(v) });
     } else if (a === 'fr-biz') S.saveFmeta({ ...freeSettings(), id: 'freedom', type: 'setting', biz: el.checked });
+    else if (a === 'fr-rent') S.saveFmeta({ ...freeSettings(), id: 'freedom', type: 'setting', rent: el.checked });
     else if (a === 'fr-inv') {
       const fs = freeSettings();
       const f = freedom(L.dataSets());
