@@ -945,10 +945,16 @@
     const hide = new Set(list.filter(t => t.dup).map(t => t.id)); // von Hand als Doppelung markiert
     const eb = list.filter(t => t.id && t.id.startsWith('eb-') && !t.dup);
     if (!eb.length) return hide;
-    // dieselbe Bank-Buchung zweimal (HVB liefert sie ohne Buchungsnummer, nur anders umbrochen)
+    // dieselbe Bank-Buchung zweimal (HVB liefert sie ohne Buchungsnummer, nur anders umbrochen – und weil die
+    // Umbruch-Leerzeichen mitzählen, endet der gekürzte Text an anderer Stelle: dann ist der eine der Anfang des anderen)
     const squash = x => String(x || '').replace(/\s+/g, '').toLowerCase();
-    const seenEb = new Set();
-    eb.forEach(t => { const k = `${t.account}|${t.date}|${t.amount}|${squash(t.payee)}|${squash(t.text)}`; if (seenEb.has(k)) hide.add(t.id); else seenEb.add(k); });
+    const sameText = (a, b) => a === b || (Math.min(a.length, b.length) >= 20 && (a.startsWith(b) || b.startsWith(a)));
+    const seenEb = new Map();
+    eb.forEach(t => {
+      const k = `${t.account}|${t.date}|${t.amount}|${squash(t.payee)}`, s = squash(t.text);
+      const texts = seenEb.get(k) || [];
+      if (texts.some(o => sameText(o, s))) hide.add(t.id); else seenEb.set(k, [...texts, s]);
+    });
     const byAmt = new Map();
     list.forEach(t => { if (t.kind !== 'summary' && t.id && !t.id.startsWith('eb-')) { if (!byAmt.has(t.amount)) byAmt.set(t.amount, []); byAmt.get(t.amount).push(t); } });
     const used = new Set();
