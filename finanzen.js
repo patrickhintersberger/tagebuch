@@ -89,6 +89,8 @@
   // Hauskauf und Umbau laufen über den Kredit und gehören nicht zu den laufenden Ausgaben:
   // Auszahlungen vom Kreditkonto (außer Umbuchungen) und einzelne Bau-/Renovierungsrechnungen ab 5.000 €.
   const LOAN_ACCOUNT = /kreditkonto/i;
+  // „Abschluss per …“ auf dem Kreditkonto sind die Zinsen; die stecken schon in der Rate vom Girokonto („Kredit + Hausgeld“)
+  const LOAN_CLOSE = /^abschluss per\b/i;
   const BIG_BUILD = -500000;
 
   // Feste Zuordnungen, die vor der Finanzguru-Kategorie gelten (Finanzguru liegt hier falsch); eigene Regeln haben Vorrang.
@@ -147,6 +149,7 @@
       if (cat === 'Gehalt vom Hauptjob' && !BUSINESS_ACCOUNT.test(t.account || '')) cat = 'Umbuchung (zählt nicht)';
       // Abbuchung vom Geschäftskonto, die Finanzguru als Lohn/Gehalt führt (z. B. SAMI Systems), ist eine Geschäftsausgabe
       if (cat === 'Gehalt vom Hauptjob' && t.amount < 0) cat = 'Sonstiges';
+      if (LOAN_ACCOUNT.test(t.account || '') && LOAN_CLOSE.test(t.text || '')) cat = 'Umbuchung (zählt nicht)';
       if (t.amount < 0 && cat !== 'Umbuchung (zählt nicht)' && (LOAN_ACCOUNT.test(t.account || '') || (cat === 'Bauen und Renovieren' && t.amount <= BIG_BUILD))) cat = 'Immobilie (Kauf & Umbau)';
       // Gutschriften in einer Ausgaben-Kategorie (Erstattung, Rückgabe) zählen wie in der Jahresübersicht als Rückzahlung
       if (cat && t.amount > 0 && ['out', 'biz'].includes(catGroup(cat))) cat = 'Rückzahlungen';
@@ -1668,6 +1671,18 @@
       };
       return `<tr class="grp"><th colspan="15">${label}</th></tr>${names.map(n => row(n, grid[n])).join('')}${row(label + ' gesamt', totals, 'tot')}`;
     }).join('');
+    // Sparrate wie in der Numbers-Übersicht: Einnahmen − Ausgaben privat − Ausgaben geschäftlich (inkl. Steuer).
+    // Sparen & Anlegen und Immobilie (über Kredit) sind keine Ausgaben, sondern Vermögen: sie stecken in der Sparrate.
+    const byMonth = g => { const a = Array(12).fill(0); yearRows.forEach(t => { if (t.cat && t.g === g) a[+t.date.slice(5, 7) - 1] += t.amount; }); return a; };
+    const inM = byMonth('in');
+    const spM = [byMonth('out'), byMonth('biz')].reduce((a, b) => a.map((v, i) => v + b[i]), inM);
+    const tot = l => l.reduce((s, v) => s + v, 0);
+    const quote = (s, e) => e > 0 ? `${(s / e * 100).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %` : '';
+    const cell = (v, txt, cls) => `<td class="${[cls, v > 0 ? 'pos' : v < 0 ? 'neg' : ''].filter(Boolean).join(' ')}">${txt}</td>`;
+    const has = i => monthsWithData.has(i);
+    const sparRows = !table ? '' : `<tr class="grp"><th colspan="15">Sparen</th></tr>
+      <tr class="tot"><th title="Einnahmen − Ausgaben privat − Ausgaben geschäftlich">Sparrate</th>${spM.map((v, i) => has(i) ? cell(v, eur0(v), ui.month === i ? 'sel' : '') : `<td class="${ui.month === i ? 'sel' : ''}"></td>`).join('')}${cell(tot(spM), eur0(tot(spM)), 'sum')}${cell(tot(spM), eur0(tot(spM) / nMonths), 'avg')}</tr>
+      <tr class="tot"><th title="Sparrate ÷ Einnahmen">Sparquote</th>${spM.map((v, i) => has(i) ? cell(v, quote(v, inM[i]), ui.month === i ? 'sel' : '') : `<td class="${ui.month === i ? 'sel' : ''}"></td>`).join('')}${cell(tot(spM), quote(tot(spM), tot(inM)), 'sum')}<td class="avg"></td></tr>`;
 
     // Buchungsliste
     // Kategorie aus der Jahresübersicht angetippt: nur deren Buchungen im gewählten Zeitraum
@@ -1732,7 +1747,8 @@
       ${P === 'jahr' ? `<h2 class="ct-h">Monate ${esc(ui.year)}</h2>
       ${chart(yearRows)}
       <h2 class="ct-h">Jahresübersicht ${esc(ui.year)}</h2>
-      <div class="ct-table fin-table"><table><thead><tr><th></th>${MONTHS.map((m, i) => `<th class="${ui.month === i ? 'sel' : ''}">${m}${src[i] ? `<small title="${src[i] === 'N' ? 'Werte aus der Numbers-Jahresübersicht' : 'Werte aus den Buchungen'}">${src[i] === 'N' ? 'Numbers' : 'Buchungen'}</small>` : ''}</th>`).join('')}<th>Gesamt</th><th>Ø Monat</th></tr></thead><tbody>${table || '<tr><td colspan="15" class="hint">Noch nichts zugeordnet.</td></tr>'}</tbody></table></div>
+      <div class="ct-table fin-table"><table><thead><tr><th></th>${MONTHS.map((m, i) => `<th class="${ui.month === i ? 'sel' : ''}">${m}${src[i] ? `<small title="${src[i] === 'N' ? 'Werte aus der Numbers-Jahresübersicht' : 'Werte aus den Buchungen'}">${src[i] === 'N' ? 'Numbers' : 'Buchungen'}</small>` : ''}</th>`).join('')}<th>Gesamt</th><th>Ø Monat</th></tr></thead><tbody>${table ? table + sparRows : '<tr><td colspan="15" class="hint">Noch nichts zugeordnet.</td></tr>'}</tbody></table></div>
+      <p class="hint">Sparrate = Einnahmen − Ausgaben privat − Ausgaben geschäftlich, Sparquote = Sparrate ÷ Einnahmen. „Sparen &amp; Anlegen“ und „Immobilie (über Kredit)“ sind keine Ausgaben, sondern Vermögen – sie stecken in der Sparrate.</p>
       <p class="hint">Tippe auf eine Kategorie, um ihre Buchungen im gewählten Zeitraum zu sehen. Monate mit Werten in deiner Numbers-Jahresübersicht zeigen diese Werte, die übrigen Monate rechnen aus den Buchungen.</p>` : ''}
       ${P === 'uebersicht' || (P === 'jahr' && catF) ? `
       <h2 class="ct-h" id="fin-buchungen">Buchungen</h2>
