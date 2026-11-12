@@ -381,6 +381,8 @@
     }
     // Stichtag in der Zukunft (z. B. „letzter Stand“): Kredit nur bis heute weiterrechnen
     for (const l of loanEntries()) { const r = loanAt(l, iso > todayISO() ? todayISO() : iso); if (r) latest[l.name] = { name: l.name, date: r.date, amount: -r.bal, loan: l }; }
+    // Wert 0 = verkauft oder abbezahlt: ab da steht der Posten nirgends mehr (frühere Monate behalten ihren Wert)
+    for (const [n, a] of Object.entries(latest)) if (!a.amount) delete latest[n];
     const dep = depositsAt(iso);
     if (dep) latest[DEPOSIT_ROW] = { name: DEPOSIT_ROW, date: iso, amount: -dep, deposit: true };
     return latest;
@@ -399,8 +401,10 @@
   // Restschuld), principal (Cent, Restschuld positiv), rate (% p. a.), payment (Cent je Monat), day (Abbuchungstag)}.
   // Ab start kommen an jedem Abbuchungstag die Monatszinsen dazu und die Rate geht ab; der Stand erscheint wie ein
   // Sachwert (negativ). Vor start gelten die bisherigen Einträge von Hand. Sondertilgung: neue Restschuld eintragen.
+  // Komplett abgelöst (z. B. Auto verkauft): paidOff (Datum), ab da Restschuld 0 und der Kredit verschwindet aus allen Listen.
   const loanEntries = () => S.fmeta.filter(m => m.type === 'loan' && m.name && m.start);
   function loanAt(l, iso, until) {
+    if (l.paidOff && iso >= l.paidOff) return { bal: 0, date: l.paidOff, paid: true };
     if (iso < l.start) return null;
     const day = l.day || +l.start.slice(8, 10);
     let bal = l.principal || 0, date = l.start, y = +l.start.slice(0, 4), m = +l.start.slice(5, 7) - 1;
@@ -1220,8 +1224,10 @@
   // ---------- Kredite (eigener Bereich) ----------
   // Kredite mit Tilgungsplan, dazu Kredite ohne Plan (Kreditkonten aus Finanzguru, negative Sachwerte) mit „Plan anlegen“.
   function loansView(w) {
-    const loans = loanEntries();
-    const planned = new Set(loans.map(l => l.name));
+    const all = loanEntries();
+    const planned = new Set(all.map(l => l.name));
+    // abbezahlte Kredite (Restschuld heute 0) stehen nicht mehr in der Liste
+    const loans = all.filter(l => { const r = loanAt(l, todayISO()); return !r || r.bal > 0; });
     const de = v => (v / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const fmt = d => new Date(d).toLocaleDateString('de-DE');
     const mon = d => { const x = new Date(d); return `${MONTHS_LONG[x.getMonth()]} ${x.getFullYear()}`; };
@@ -1251,7 +1257,8 @@
           <div class="fin-loan-facts"><span>${end ? `Abbezahlt <b>${mon(end)}</b>` : '<b class="neg">Rate deckt die Zinsen nicht</b>'}</span>${zl != null ? `<span>Zinsen bis dahin <b>${eur(zl)}</b></span>` : ''}${next[0] ? `<span>Nächste Rate ${fmt(next[0].date)}: <b>${eur(next[0].zins)}</b> Zinsen, <b>${eur(next[0].tilg)}</b> Tilgung</span>` : ''}</div>
           ${next.length ? `<details><summary>Zahlungsplan nächste ${next.length} Monate</summary><div class="ct-table fin-table"><table><thead><tr><th>Datum</th><th>Zinsen</th><th>Tilgung</th><th>Restschuld danach</th></tr></thead><tbody>
             ${next.map(x => `<tr><th>${fmt(x.date)}</th><td>${eur(x.zins)}</td><td>${eur(x.tilg)}</td><td>${eur(-x.bal)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
-          <div class="row-btns left">${docChips(l.name)}<button class="chip" data-fin="loan-edit" data-id="${esc(l.id)}">Ändern / Sondertilgung</button><button class="chip" data-fin="loan-del" data-id="${esc(l.id)}">Plan löschen</button></div>
+          <div class="row-btns left">${docChips(l.name)}<button class="chip" data-fin="loan-edit" data-id="${esc(l.id)}">Ändern / Sondertilgung</button><button class="chip" data-fin="loan-paid" data-id="${esc(l.id)}">Komplett abbezahlt</button><button class="chip" data-fin="loan-del" data-id="${esc(l.id)}">Plan löschen</button></div>
+          ${ui.loanPaid === l.id ? `<form class="fin-split" data-fin-form="loan-paid" data-id="${esc(l.id)}"><span>Abgelöst am</span><input name="date" type="date" value="${todayISO()}" required><button class="btn small">Kredit abschließen</button><button type="button" class="btn ghost small" data-fin="loan-cancel">Abbrechen</button><p class="hint">Bis zu diesem Tag rechnet die App den Kredit wie bisher, ab dann ist er weg: nicht mehr bei den Krediten und nicht mehr im Vermögen. Frühere Monate behalten ihre Werte.</p></form>` : ''}
         </section>`; }).join('')}
       ${without.length ? `<section class="set"><h3>Ohne Tilgungsplan</h3><p class="hint">Diese Kredite stehen mit dem letzten bekannten Wert drin (Finanzguru-Datei oder von Hand). Mit einem Plan rechnet die App sie jeden Monat selbst weiter.</p>
         ${without.map(x => `<div class="ms-row"><span>${esc(x.name)}<small>${x.acc ? 'Kreditkonto' : 'von Hand'} · Stand ${fmt(x.date)}</small></span><b class="neg">${eur(-x.bal)}</b><button class="chip" data-fin="loan-new" data-name="${esc(x.name)}" data-v="${x.bal}">Plan anlegen</button></div><div class="row-btns left fin-doc-row">${docChips(x.name)}</div>`).join('')}</section>` : ''}
@@ -1871,7 +1878,8 @@
     else if (a === 'doc-open') { ui.docOpen = b.dataset.name; rerender(); const f = document.querySelector('[data-fin-form="loandoc"] input'); if (f) f.focus(); }
     else if (a === 'doc-close') { ui.docOpen = null; rerender(); }
     else if (a === 'doc-del') { const n = b.closest('form').dataset.name; ui.docOpen = null; ui.msg = `Vertragslink bei „${n}“ entfernt.`; S.deleteFmeta(`ld-${n}`); }
-    else if (a === 'loan-cancel') { ui.loanEdit = null; ui.loanNew = null; rerender(); }
+    else if (a === 'loan-cancel') { ui.loanEdit = null; ui.loanNew = null; ui.loanPaid = null; rerender(); }
+    else if (a === 'loan-paid') { ui.loanPaid = b.dataset.id; ui.loanEdit = null; rerender(); }
     else if (a === 'loan-del') { const l = loanEntries().find(x => x.id === b.dataset.id); if (l && confirm(`Tilgungsplan „${l.name}“ löschen? Der Kredit zählt dann wieder mit dem letzten Wert von Hand.`)) { ui.msg = `Tilgungsplan „${l.name}“ gelöscht.`; S.deleteFmeta(l.id); } }
     else if (a === 'back-open') { ui.backOpen = { id: b.closest('.fin-row').dataset.id, i: +b.dataset.i }; ui.splitOpen = null; rerender(); }
     else if (a === 'back-close') { ui.backOpen = null; rerender(); }
@@ -2084,6 +2092,15 @@
       ui.assetsOpen = true;
       S.saveFmeta({ ...om, order: [...next, ...(om.order || []).filter(k => !next.includes(k))] });
     } else if (a === 'asset-del') { ui.assetsOpen = true; S.deleteFmeta(b.dataset.id); }
+  });
+  document.addEventListener('submit', ev => {
+    const f = ev.target.closest && ev.target.closest('[data-fin-form="loan-paid"]');
+    if (!f) return;
+    ev.preventDefault();
+    const l = loanEntries().find(x => x.id === f.dataset.id), d = f.date.value;
+    if (!l || !d) return;
+    ui.loanPaid = null; ui.msg = `„${l.name}“ ist ab ${new Date(d).toLocaleDateString('de-DE')} abbezahlt und steht nicht mehr in den Listen.`;
+    S.saveFmeta({ ...l, paidOff: d });
   });
   document.addEventListener('submit', ev => {
     const f = ev.target.closest && ev.target.closest('[data-fin-form="loandoc"]');
