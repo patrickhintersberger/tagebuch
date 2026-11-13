@@ -1138,6 +1138,11 @@
       ...budgetEntries().filter(b => dueInMonth(b, key)).map(b => ({ id: b.id, name: b.name, g: b.g, amount: b.amount, match: b.match, every: b.every, use: b.use, plan: false })),
       ...planEntries().filter(p => p.date.slice(0, 7) <= key && planHits(p, key, key + '-01')).map(p => ({ id: p.id, name: p.name, g: p.amount < 0 ? 'out' : 'in', amount: Math.abs(p.amount), match: p.match, plan: true })),
     ];
+    // Betrag nur für diesen Monat geändert: fmeta {id: 'ma-<Monat>-<Posten>', type: 'mamount', month, ref, amount (Cent)}
+    S.fmeta.filter(m => m.type === 'mamount' && m.month === key).forEach(m => {
+      const p = posts.find(x => x.id === m.ref);
+      if (p && m.amount >= 0) { p.base = p.amount; p.amount = m.amount; p.override = true; }
+    });
     const items = posts.map(it => {
       const sign = it.g === 'in' ? 1 : -1;
       const words = it.match ? [norm(it.match)] : tokens(it.name);
@@ -1387,7 +1392,7 @@
         <input type="checkbox" data-fin="mcheck" data-ref="${esc(it.id)}" data-month="${key}" ${it.done ? 'checked' : ''} aria-label="${esc(it.name)} erledigt">
         <span class="fin-main"><b>${esc(it.name)}${it.plan ? ' <small class="fin-tag">geplant</small>' : ''}${it.every && it.every !== 'month' ? ` <small class="fin-tag">${EVERY[it.every][0]}</small>` : ''}</b><small>${status}</small>
         ${pct !== null ? `<i class="fin-bar"><i style="width:${pct}%" class="${it.spent > it.amount ? 'over' : ''}"></i></i>` : ''}${extra}${txList(it)}</span>
-        <b class="fin-amt ${it.g === 'in' ? 'pos' : ''}">${eur(it.amount)}</b></div>`;
+        <span class="fin-amt ${it.g === 'in' ? 'pos' : ''}"><input type="text" inputmode="decimal" class="ms-bal fin-amt-in" data-fin="mamount" data-ref="${esc(it.id)}" data-month="${key}" value="${(it.amount / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €" title="Betrag nur für diesen Monat ändern" aria-label="Betrag ${esc(it.name)} nur für diesen Monat">${it.override ? `<small>sonst ${eur(it.base)} <button class="fin-x" data-fin="mamount-reset" data-ref="${esc(it.id)}" data-month="${key}" aria-label="Wieder ${eur(it.base)}" title="Wieder normaler Betrag">×</button></small>` : ''}</span></div>`;
     };
     const groups = [['in', 'Einnahmen'], ['out', 'Ausgaben privat'], ['biz', 'Ausgaben geschäftlich'], ['save', 'Sparen & Anlegen']].map(([g, label]) => {
       const list = items.filter(it => it.g === g).sort((a, b) => a.done - b.done || b.amount - a.amount);
@@ -2008,6 +2013,7 @@
       ui.msg = `${eur(Math.abs(amount))}${note ? ` (${note})` : ''} eingetragen. Kommt die Buchung später mit dem Export, den Betrag hier wieder löschen.`;
       S.saveFmeta({ type: 'mspend', month: b.dataset.month, ref: b.dataset.ref, amount: Math.abs(amount), note });
     } else if (a === 'mspend-del') S.deleteFmeta(b.dataset.id);
+    else if (a === 'mamount-reset') { ui.msg = 'Wieder der normale Betrag.'; S.deleteFmeta(`ma-${b.dataset.month}-${b.dataset.ref}`); }
     else if (a === 'budget-split') {
       // halbieren und als zweiten Posten anlegen – danach Namen und Beträge anpassen
       const o = budgetEntries().find(x => x.id === b.dataset.id);
@@ -2242,6 +2248,18 @@
     if (el.dataset.fin === 'mcheck') {
       const id = `mc-${el.dataset.month}-${el.dataset.ref}`;
       S.saveFmeta({ ...(S.fmeta.find(m => m.id === id) || {}), id, type: 'mcheck', month: el.dataset.month, ref: el.dataset.ref, done: el.checked });
+      return;
+    }
+    if (el.dataset.fin === 'mamount') {
+      const amount = parseEuro(el.value.replace('€', '')), id = `ma-${el.dataset.month}-${el.dataset.ref}`;
+      if (amount == null) { rerender(); return; }
+      const it = monthStatus(el.dataset.month, enriched().filter(x => x.kind !== 'summary')).items.find(x => x.id === el.dataset.ref);
+      const base = it ? (it.override ? it.base : it.amount) : null;
+      const old = S.fmeta.find(m => m.id === id);
+      if (base != null && Math.abs(amount) === base) { if (old) S.deleteFmeta(id); else rerender(); ui.msg = 'Wieder der normale Betrag.'; return; }
+      const [y, mo] = el.dataset.month.split('-');
+      ui.msg = `${it ? it.name : 'Posten'}: ${eur(Math.abs(amount))} nur für ${MONTHS_LONG[+mo - 1]} ${y}. Danach wieder ${base != null ? eur(base) : 'der normale Betrag'}.`;
+      S.saveFmeta({ ...(old || {}), id, type: 'mamount', month: el.dataset.month, ref: el.dataset.ref, amount: Math.abs(amount) });
       return;
     }
     if (el.dataset.fin === 'ms-bal') {
