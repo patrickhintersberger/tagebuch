@@ -1645,6 +1645,7 @@
     const ustReserve = Math.max(0, ustOpen - vst.cents);
     // Einkommen- und Gewerbesteuer auf den Gewinn des Zeitraums: nach Tarif (Ø-Satz aus den letzten 12 Monaten) oder pauschal
     const { ts, p12, t12, rate: estRate } = profitTax(counted);
+    const fcTax = loadFc().tax; // pauschaler Satz (Anzeige und Eingabefeld im Modus „pauschal“)
     const periodProfit = sel.filter(t => t.cat === REVENUE_CAT).reduce((s, t) => s + t.amount, 0) / (1 + UST_RATE)
       + sum(sel.filter(t => t.cat !== 'Steuer'), 'biz'); // Ausgaben sind negativ
     // Steuerzahlungen im Zeitraum (USt, Vorauszahlungen) kommen aus der Rücklage früherer Monate: zählen nicht als
