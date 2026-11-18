@@ -1171,7 +1171,7 @@ span.fin-amt { display: flex; flex-direction: column; align-items: flex-end; fle
   body.vm-printing .vm-letter { box-shadow: none; border-radius: 0; max-width: none; margin: 0; padding: 20mm 20mm 20mm 25mm; font-size: 11pt; }
 }
 
-/* Rechner (Bierdeckelrechnung) */
+/* Rechner (Schnellcheck) */
 .vm-calc { max-width: 720px; }
 .vm-calc .row-btns { margin: 4px 0 10px; justify-content: center; }
 .vm-calc-head { border-radius: var(--radius); padding: 18px 18px 16px; margin-bottom: 14px; background: #1c2532; color: #fff; }

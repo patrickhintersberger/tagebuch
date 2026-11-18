@@ -169,7 +169,7 @@
     </div>`;
   }
   function refresh() { const o = $('#vm-kalk-out'); if (o) o.innerHTML = outHtml(state()); }
-  // Werte aus der Bierdeckelrechnung übernehmen (Cent → Euro)
+  // Werte aus dem Schnellcheck übernehmen (Cent → Euro)
   const unfocus = () => { const a = document.activeElement; if (a && a.blur) a.blur(); }; // sonst zeichnet die App nicht neu
   function prefill(c) { const v = { ...cur(), price: c.price / 100, rent: c.rent / 100, area: c.area }; live = null; unfocus(); saveCur(v); }
 

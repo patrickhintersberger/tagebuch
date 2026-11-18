@@ -649,7 +649,7 @@
       ${adj && r.fc.suggest !== cur.nk ? `<div class="vm-print-bar vm-after"><p class="hint">Die neue Vorauszahlung steht nur im Brief. In der App übernehmen, damit Soll und Prognose stimmen:</p><button class="btn ghost small" data-vm="print-apply" data-from="${nextFrom}" data-nk="${r.fc.suggest}">${ms('check')} ${eur(r.fc.suggest)} ab ${fmt(nextFrom)} eintragen</button></div>` : ''}`;
   }
 
-  // ---------- Rechner: Bierdeckelrechnung ----------
+  // ---------- Rechner: Schnellcheck ----------
   // Schnellcheck für ein Angebot: Kaufpreis, Kaltmiete, Wohnfläche → Preis/m², Miete/m², Bruttomietrendite
   // (Jahreskaltmiete ÷ Kaufpreis) und Kaufpreisfaktor. Letzte Eingaben je Gerät übergreifend in fmeta {id: 'vm-calc', type: 'rcalc'}.
   const CALC_DEF = { price: 25000000, rent: 85000, area: 62 };
@@ -774,10 +774,10 @@
     const top = main.scrollTop;
     const o = curObj();
     // Rechner: während eine Eingabe aktiv ist (Regler ziehen, Zahl tippen) nicht neu zeichnen
-    // Bierdeckel (#rechner) und Kalkulation (#kalkulation) sind eigene Einträge in der Navigation
+    // Schnellcheck (#rechner) und Kalkulation (#kalkulation) sind eigene Einträge in der Navigation
     if ((part === 'rechner' || part === 'kalkulation') && main.contains(document.activeElement) && document.activeElement.closest('.vm-calc, .vm-kalk')) return;
     main.innerHTML = part === 'rechner'
-      ? `<div class="page vm-page vm-calc-page"><header class="page-head"><div><h1>Bierdeckel</h1><p>Lohnt sich ein Angebot auf den ersten Blick?</p></div></header>${calcView()}</div>`
+      ? `<div class="page vm-page vm-calc-page"><header class="page-head"><div><h1>Schnellcheck</h1><p>Lohnt sich ein Angebot auf den ersten Blick?</p></div></header>${calcView()}</div>`
       : part === 'kalkulation'
       ? `<div class="page vm-page vm-calc-page"><header class="page-head"><div><h1>Kalkulation</h1><p>Lohnt sich die Immobilie – Cashflow, Steuer und Vermögen über die Jahre</p></div></header>${window.TB_VM_KALK.view()}</div>`
       : PLUS.parts[part]
