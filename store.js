@@ -653,6 +653,13 @@
     hasToken() { return !!getToken(); },
     repo: getRepo,
     onServer: ON_SERVER,
+    // Steuerliche Themen im CRM: ein Standortpunkt je App-Öffnung (Homeoffice-Vorschlag, Fahrten-Erinnerung). Nur auf dem Server.
+    async sendLocation(lat, lon, accuracy) {
+      const t = getToken();
+      if (!ON_SERVER || !t) return null;
+      const res = await fetch(`${location.origin}/store/standort`, { method: 'POST', headers: { 'Authorization': `Bearer ${t}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ lat, lon, accuracy }) });
+      return res.ok ? res.json() : null;
+    },
     // Auf dem Server: Anmeldung beenden (gilt für Daily, Fitness und Reisekarte auf diesem Gerät)
     async logout() {
       const t = getToken();

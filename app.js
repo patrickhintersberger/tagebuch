@@ -19,6 +19,18 @@
   const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
   const autoLoc = () => lsGet('tb-autoloc') !== '0';
+  // Standort für die Steuer (CRM → Steuerliche Themen): nur wenn eingeschaltet, ein Punkt je Öffnung, höchstens alle 15 Minuten
+  const steuerLoc = () => lsGet('tb-steuerloc') === '1';
+  function steuerPing(force) {
+    if (!steuerLoc() || !S.onServer || !S.hasToken() || !('geolocation' in navigator) || document.visibilityState !== 'visible') return;
+    const last = Number(lsGet('tb-steuerloc-zuletzt') || 0);
+    if (!force && Date.now() - last < 15 * 60 * 1000) return;
+    lsSet('tb-steuerloc-zuletzt', String(Date.now()));
+    navigator.geolocation.getCurrentPosition(
+      p => { S.sendLocation(p.coords.latitude, p.coords.longitude, p.coords.accuracy).then(r => { if (force && r) toast(r.saved ? `Standort gespeichert, ${r.distanceKm} km von zu Hause` : (r.reason || 'Nicht gespeichert')); }).catch(() => {}); },
+      () => { if (force) toast('Standort nicht erlaubt oder nicht verfügbar'); },
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 5 * 60 * 1000 });
+  }
 
   const ui = {
     view: 'calendar',
@@ -2044,6 +2056,8 @@
       <div class="sheet-body">
         <section class="set"><h3>Standort</h3>
           <label class="switch"><input type="checkbox" id="set-autoloc" ${autoLoc() ? 'checked' : ''}><span>Bei neuen Einträgen automatisch den aktuellen Standort speichern</span></label>
+          ${S.onServer ? `<label class="switch"><input type="checkbox" id="set-steuerloc" ${steuerLoc() ? 'checked' : ''}><span>Standort für Steuer: beim Öffnen einen Punkt ans CRM senden (Homeoffice, Fahrten-Erinnerung)</span></label>
+          <p class="hint">Ein Punkt je Öffnung, kein Dauertracking. Das CRM speichert nur gerundete Koordinaten und die Entfernung zu Hause (Steuerliche Themen).</p>` : ''}
         </section>
 
         <section class="set"><h3>Tägliche Erinnerung</h3>
@@ -2079,6 +2093,8 @@
     pushBox();
     offlineReady();
     $('#set-autoloc').addEventListener('change', e => lsSet('tb-autoloc', e.target.checked ? '1' : '0'));
+    const sl = $('#set-steuerloc');
+    if (sl) sl.addEventListener('change', e => { lsSet('tb-steuerloc', e.target.checked ? '1' : '0'); if (e.target.checked) steuerPing(true); });
     const tf = $('#token-form');
     if (tf) tf.addEventListener('submit', async ev => {
       ev.preventDefault();
@@ -2375,6 +2391,8 @@
     });
     render();
     Promise.resolve(S.sync()).then(repairPosters).then(() => window.TB_SHARE && window.TB_SHARE.cleanup());
+    steuerPing(false);
+    document.addEventListener('visibilitychange', () => steuerPing(false));
   });
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
