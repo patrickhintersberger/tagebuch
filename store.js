@@ -660,6 +660,15 @@
       const res = await fetch(`${location.origin}/store/standort`, { method: 'POST', headers: { 'Authorization': `Bearer ${t}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ lat, lon, accuracy }) });
       return res.ok ? res.json() : null;
     },
+    // Claude-Feedback zum Wochen-Review (Server fragt Claude, siehe MCP-Server/src/daily/wochenfeedback.ts)
+    async weekFeedback(context) {
+      const t = getToken();
+      if (!ON_SERVER || !t) throw new Error('Nur in der Server-Version mit Anmeldung möglich.');
+      const res = await fetch(`${location.origin}/store/wochenfeedback`, { method: 'POST', headers: { 'Authorization': `Bearer ${t}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ context }) });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.message || `Fehler ${res.status}`);
+      return out.text;
+    },
     // Auf dem Server: Anmeldung beenden (gilt für Daily, Fitness und Reisekarte auf diesem Gerät)
     async logout() {
       const t = getToken();

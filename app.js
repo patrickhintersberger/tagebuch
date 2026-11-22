@@ -854,6 +854,79 @@
   }
   window.TB_buildWeekReview = buildWeekReview;
 
+  // ---------- Claude-Feedback zum Wochen-Review auf Knopfdruck ----------
+  // Sonntags um 8 Uhr schreibt die Cloud-Routine das Feedback (plus Kalender und Aufgaben).
+  // Der Button holt es sofort: Review, Vorwoche, Monatsfokus und Tageseinträge gehen an den Server, der Claude fragt.
+  // Das Ergebnis kommt wie bei der Routine als „## Feedback von Claude (Datum)“ ans Ende und ersetzt ein vorhandenes.
+  const isWeekReview = e => (e.tags || []).includes('Wochen-Review') || /^Wochen-?review/i.test(e.title || '');
+  const AI_HEAD = /^## Feedback von Claude\b/;
+  function stripAiFeedback(text) {
+    const lines = String(text || '').split('\n'), i = lines.findIndex(l => AI_HEAD.test(l));
+    if (i < 0) return String(text || '');
+    let j = lines.findIndex((l, k) => k > i && /^## /.test(l));
+    if (j < 0) j = lines.length;
+    return [...lines.slice(0, i), ...lines.slice(j)].join('\n').replace(/\n{3,}$/, '\n\n');
+  }
+  // Woche des Reviews: aus dem Titel „Wochen-Review 15.11.–21.11.“, sonst die 7 Tage bis zum Datum des Eintrags
+  function reviewWeek(e) {
+    const m = /(\d{1,2})\.(\d{1,2})\.?\s*[–-]/.exec(e.title || '');
+    let start = addDays(e.date, -6);
+    if (m) {
+      let y = +e.date.slice(0, 4);
+      if (+m[2] > +e.date.slice(5, 7) + 1) y -= 1; // Woche über den Jahreswechsel
+      start = `${y}-${pad(+m[2])}-${pad(+m[1])}`;
+    }
+    return Array.from({ length: 7 }, (_, i) => addDays(start, i));
+  }
+  function weekFeedbackContext(e) {
+    const days = reviewWeek(e), clip = (t, n) => (t = String(t || '').trim()).length > n ? t.slice(0, n) + ' …' : t;
+    const prev = S.entries.filter(x => x.id !== e.id && isWeekReview(x) && x.date < days[0]).sort((a, b) => b.date.localeCompare(a.date))[0];
+    const month = S.entries.filter(x => x.date <= e.date && (x.tags || []).some(t => /monats/i.test(t))).sort((a, b) => b.date.localeCompare(a.date))[0];
+    const dayEnts = S.entries.filter(x => x.date >= days[0] && x.date <= days[6] && x.id !== e.id && !isWeekReview(x))
+      .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+    const L = [`# ${e.title || 'Wochen-Review'} (Woche ${fmtLong(days[0])} bis ${fmtLong(days[6])})`, '', '## Das Review', clip(stripAiFeedback(e.text), 30000)];
+    L.push('', '## Review der Vorwoche', prev ? `${prev.title || ''}\n${clip(stripAiFeedback(prev.text), 12000)}` : '(keins)');
+    L.push('', '## Monatsfokus (letztes Monats-Review)', month ? `${month.title || ''}\n${clip(month.text, 8000)}` : '(keins)');
+    L.push('', '## Tageseinträge der Woche');
+    if (!dayEnts.length) L.push('(keine)');
+    dayEnts.forEach(x => {
+      const meta = [x.rating ? `Bewertung ${x.rating}/10` : '', (x.tags || []).length ? `Tags: ${x.tags.join(', ')}` : '', x.loc && x.loc.name ? `Ort: ${x.loc.name}` : ''].filter(Boolean).join(' · ');
+      L.push('', `### ${fmtLong(x.date)}${x.time ? ' ' + x.time : ''}${x.title ? ': ' + x.title : ''}`, ...(meta ? [meta] : []), clip(x.text, 6000));
+    });
+    return L.join('\n');
+  }
+  function edAi() {
+    const box = $('#ed-ai'); if (!box || !ed) return;
+    if (!isWeekReview(ed.entry) || !S.onServer) { box.innerHTML = ''; return; }
+    const has = String(ed.entry.text || '').split('\n').some(l => AI_HEAD.test(l));
+    box.innerHTML = `<section class="field"><label>${ms('psychology')} Feedback von Claude</label>
+      <p class="hint" style="margin-top:-4px">${ed.aiBusy ? 'Claude liest die Woche, das dauert etwa eine halbe Minute …' : has ? 'Steht unten im Review. Du kannst es neu holen, wenn du das Review weiter ausgefüllt hast.' : 'Kommt sonst sonntags um 8 Uhr automatisch. Hier sofort holen, am besten wenn das Review ausgefüllt ist.'}</p>
+      <div class="row-btns left"><button class="btn ghost" data-act="ed-ai" ${ed.aiBusy ? 'disabled' : ''}>${ms('auto_awesome')} ${has ? 'Feedback neu holen' : 'Claude-Feedback holen'}</button></div></section>`;
+  }
+  async function fetchWeekFeedback() {
+    if (!ed || ed.aiBusy) return;
+    if (!navigator.onLine) return toast('Keine Verbindung. Das Feedback braucht Internet.');
+    readInputs();
+    const id = ed.entry.id;
+    ed.aiBusy = true; edAi();
+    try {
+      const fb = await S.weekFeedback(weekFeedbackContext(ed.entry));
+      if (!ed || ed.entry.id !== id) { toast('Feedback kam an, der Eintrag war aber schon zu. Bitte nochmal holen.'); return; }
+      readInputs();
+      const d = new Date();
+      const base = stripAiFeedback(ed.entry.text).replace(/\s+$/, '');
+      ed.entry.text = `${base}\n\n## Feedback von Claude (${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()})\n${fb.trim()}\n`;
+      $('#ed-text').value = ed.entry.text; grow();
+      if (ed.mode === 'read') edRead();
+      scheduleCommit();
+      toast('Feedback von Claude steht unten im Review');
+    } catch (err) {
+      toast(`Kein Feedback: ${err.message || err}`);
+    } finally {
+      if (ed && ed.entry.id === id) { ed.aiBusy = false; edAi(); }
+    }
+  }
+
   // ---------- Pflege-Check ----------
   // Prüft die letzten 30 Tage: Tage ohne Eintrag, Einträge ohne Ort (wichtig für den Länderzähler) und offene Gewohnheiten.
   function careCheck() {
@@ -1471,6 +1544,7 @@
         <input id="ed-title" class="ed-title" type="text" placeholder="Titel" value="${esc(e.title)}" autocomplete="off">
         <textarea id="ed-text" class="ed-text" placeholder="Was ist heute passiert?">${esc(e.text)}</textarea>
         <div id="ed-read" class="ed-read" hidden></div>
+        <div id="ed-ai"></div>
 
         <section class="field"><label>${ms('star')} Bewertung des Tages</label><div class="rate" id="ed-rate"></div></section>
         <section class="field"><label>${ms('sell')} Tags</label><div id="ed-tags"></div></section>
@@ -1480,7 +1554,7 @@
         <div id="ed-memory"></div>
       </div>
     </div>`;
-    edHead(); edRate(); edTags(); edLoc(); edPhotos(); edMemory(); grow();
+    edHead(); edRate(); edTags(); edLoc(); edPhotos(); edMemory(); edAi(); grow();
     ['ed-title', 'ed-text', 'ed-time'].forEach(i => $('#' + i).addEventListener('input', () => { if (i === 'ed-text') grow(); scheduleCommit(); }));
     // Tab rückt im Text ein (statt zum nächsten Feld zu springen), Umschalt+Tab nimmt den Einzug zurück.
     // Mit markierten Zeilen gilt das für alle markierten Zeilen.
@@ -1622,7 +1696,7 @@
     const e = ed.entry;
     const set = (id, v) => { const el = $('#' + id); if (el && el !== document.activeElement && el.value !== v) el.value = v; };
     set('ed-text', e.text || ''); set('ed-title', e.title || ''); set('ed-date', e.date); set('ed-time', e.time || '');
-    edHead(); edRate(); edTags(); edLoc(); edPhotos(); grow();
+    edHead(); edRate(); edTags(); edLoc(); edPhotos(); edAi(); grow();
     if (ed.mode === 'read') edRead();
   }
   // Eine neuere Fassung kam per Synchronisation an: übernehmen, solange im Editor nichts geändert wurde
@@ -2211,6 +2285,7 @@
     'hb-toggle': el => toggleHabit(el.dataset.id),
     'hb-open': el => openHabit(el.dataset.id),
     'hb-new': () => openHabit(null),
+    'ed-ai': () => fetchWeekFeedback(),
     'week-review': () => { if (ed) { $('#ed-tplmenu').hidden = true; closeEditor(); } createWeekReview(); },
     'hb-delete': el => { if (!confirm('Diese Gewohnheit löschen? Die bisherigen Tageswerte bleiben gespeichert.')) return; S.deleteHabit(el.dataset.id); closeSettings(); },
     'hb-step': el => {
