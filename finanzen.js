@@ -51,6 +51,10 @@
     [/\b(rossmann|apotheke|docmorris)\b/, 'Gesundheit und Medikamente'],
     [/\b(obi|bauhaus|hornbach|toom)\b/, 'Bauen und Renovieren'],
     [/\b(friseur|barber)\b/, 'Friseur'],
+    // Amex-Umsätze (aus dem CRM): Händlernamen wie auf der Kartenabrechnung
+    [/\b(facebk|meta platforms)\b/, 'Marketing'],
+    [/\b(webflow|adobe|hostinger|wispr|onepage|digistore24|frame\.io|openai|anthropic|notion)\b/, 'Software (Adobe / frame.io / etc.)'],
+    [/\b(deutschebahn|db vertrieb|db fernverkehr)\b/, 'Fahrtkosten (Bahn / Auto / Benzin)'],
   ];
 
   // Finanzguru: „Hauptkategorie / Unterkategorie“ -> eigene Kategorie. Erst die genaue Unterkategorie, sonst die Hauptkategorie.
