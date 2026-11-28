@@ -226,7 +226,7 @@
     const o = $('#overlay');
     o.hidden = false;
     o.innerHTML = `<div class="sheet" role="dialog" aria-label="Einträge des Tages">
-      <header class="sheet-head"><button class="icon-btn" data-act="set-close" aria-label="Zurück">${ms('arrow_back')}</button><b>${esc(fmtLong(date))}</b></header>
+      <header class="sheet-head"><button class="icon-btn" data-act="set-close" aria-label="Zurück">${ms('arrow_back')}</button><span class="day-nav"><button class="icon-btn" data-act="day-step" data-d="-1" data-date="${date}" aria-label="Vorheriger Tag">${ms('chevron_left')}</button><b>${esc(fmtLong(date))}</b><button class="icon-btn" data-act="day-step" data-d="1" data-date="${date}" aria-label="Nächster Tag">${ms('chevron_right')}</button></span></header>
       <div class="sheet-body"><div class="list">${list.map(card).join('')}</div>
         <button class="btn wide" data-act="new" data-date="${date}">${ms('add')} Weiterer Eintrag für diesen Tag</button></div></div>`;
   }
@@ -1530,7 +1530,7 @@
     o.innerHTML = `<div class="sheet editor" role="dialog" aria-label="Eintrag">
       <header class="sheet-head">
         <button class="icon-btn" data-act="ed-close" aria-label="Zurück">${ms('arrow_back')}</button>
-        <b id="ed-head"></b>
+        <span class="day-nav"><button class="icon-btn" data-act="day-step" data-d="-1" aria-label="Vorheriger Tag" title="Vorheriger Tag (⌥ ←)">${ms('chevron_left')}</button><b id="ed-head"></b><button class="icon-btn" data-act="day-step" data-d="1" aria-label="Nächster Tag" title="Nächster Tag (⌥ →)">${ms('chevron_right')}</button></span>
         <button class="icon-btn" data-act="ed-mode" id="ed-mode" aria-label="Lesen" title="Lesen / Bearbeiten">${ms('chrome_reader_mode')}</button>
         <button class="icon-btn" data-act="ed-check" data-keepfocus aria-label="Checkliste" title="Checkliste (⌘ Umschalt C), abhaken mit ⌘ Enter">${ms('checklist')}</button>
         <button class="icon-btn" data-act="ed-strike" data-keepfocus aria-label="Durchstreichen" title="Durchstreichen (⌘ Umschalt X)">${ms('format_strikethrough')}</button>
@@ -1742,6 +1742,12 @@
     ui.built = null;
     render();
     S.sync();
+  }
+  // Pfeile oben im Tag: Eintrag speichern und den Tag davor/danach öffnen (ohne Umweg über die Übersicht)
+  function stepDay(date, d) {
+    if (!date) return;
+    if (ed) closeEditor(); else { $('#overlay').hidden = true; $('#overlay').innerHTML = ''; }
+    openDay(addDays(date, d));
   }
   function edHead() { $('#ed-head').textContent = fmtLong(ed.entry.date); }
   function edMemory() { $('#ed-memory').innerHTML = memoryBlock(ed.entry.date, true); }
@@ -2351,6 +2357,7 @@
     },
     'lightbox-close': () => closeLightbox(),
     'ed-close': () => closeEditor(),
+    'day-step': el => stepDay(ed ? ed.entry.date : el.dataset.date, +el.dataset.d),
     'ed-delete': () => {
       if (ed.isNew && !hasContent(ed.entry)) { ed.dropped = true; return closeEditor(true); }
       if (!confirm('Diesen Eintrag wirklich löschen?')) return;
@@ -2421,6 +2428,11 @@
       else if (!$('#overlay').hidden) closeSettings();
     }
     if (ev.key === 'Enter' && ev.target.matches && ev.target.matches('.card')) ev.target.click();
+    // ⌥ ← / ⌥ → wechselt im geöffneten Tag zum Tag davor/danach (nicht beim Schreiben, da springt ⌥ Pfeil wortweise)
+    if (ev.altKey && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') && !(ev.target.closest && ev.target.closest('input, textarea, [contenteditable]'))) {
+      const b = $(`#overlay [data-act="day-step"][data-d="${ev.key === 'ArrowLeft' ? -1 : 1}"]`);
+      if (b) { ev.preventDefault(); b.click(); }
+    }
   });
   // Beim Verlassen der App den offenen Eintrag sichern
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && ed) commit(); });

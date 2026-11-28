@@ -198,6 +198,10 @@ img.missing { opacity: .35; }
 .sheet { background: var(--bg); width: 100%; max-width: 780px; height: 100%; display: flex; flex-direction: column; }
 @media (min-width: 900px) { .sheet { height: calc(100% - 48px); margin-top: 24px; border-radius: 18px; overflow: hidden; box-shadow: var(--shadow-lg); } }
 .sheet-head { display: flex; align-items: center; gap: 4px; padding: calc(env(safe-area-inset-top, 0px) + 8px) 10px 8px 6px; background: var(--surface); border-bottom: 1px solid var(--line); flex: none; }
+.day-nav { flex: 1; min-width: 0; display: flex; align-items: center; }
+.sheet-head .day-nav b { flex: 0 1 auto; padding: 0 2px; }
+.day-nav .icon-btn { width: 34px; }
+@media (max-width: 600px) { .editor .sheet-head { flex-wrap: wrap; } .editor .day-nav { order: 9; flex-basis: 100%; justify-content: center; } .editor .sheet-head > .btn { margin-left: auto; } }
 .sheet-head b { flex: 1; min-width: 0; font-size: 15.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 4px; }
 .sheet-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 16px 16px calc(env(safe-area-inset-bottom, 0px) + 40px); position: relative; }
 .ed-when { display: flex; gap: 8px; margin-bottom: 10px; }
