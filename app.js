@@ -207,7 +207,8 @@
         <div class="cal-year"><button class="icon-btn" data-act="cal-prev" aria-label="Vorheriges Jahr">${ms('chevron_left')}</button>
           <button class="cal-today" data-act="cal-today" title="Zu heute springen">${y}</button>
           <button class="icon-btn" data-act="cal-next" aria-label="Nächstes Jahr">${ms('chevron_right')}</button>
-          <button class="btn ghost small cal-review" data-act="week-review" title="Wochen-Review automatisch erstellen">${ms('description')}<span>Wochen-Review</span></button></div>
+          <div class="cal-review"><button class="btn ghost small" data-act="week-review" title="Wochen-Review automatisch erstellen" aria-label="Wochen-Review">${ms('description')}<span>Wochen-Review</span></button>
+            <button class="btn ghost small" data-act="month-review" title="Monats-Review automatisch erstellen" aria-label="Monats-Review">${ms('calendar_month')}<span>Monats-Review</span></button></div></div>
         <div class="cal-wd">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(w => `<span>${w}</span>`).join('')}</div>
       </header>${months}</div>`;
     if (keep != null) main.scrollTop = keep;
@@ -853,6 +854,113 @@
     toast('Wochen-Review erstellt');
   }
   window.TB_buildWeekReview = buildWeekReview;
+
+  // ---------- Monats-Review automatisch ----------
+  // Gleicher Aufbau wie tools/monatsreview.py im Repo tagebuch-daten (Cloud-Routine am 2. um 9 Uhr: schreibt das Feedback
+  // und legt das Review nur an, wenn es noch fehlt). Titel, Tag und Suche müssen zusammenpassen, sonst entsteht es doppelt.
+  // Erst am letzten Tag gilt der laufende Monat, sonst der letzte: Ein zu früh angelegtes Review wird nicht mehr aufgefüllt.
+  const MONTHS_DE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  const isMonthReview = e => (e.tags || []).includes('Monats-Review') || /^Monats-?review/i.test(e.title || '');
+  function monthOf(date) {
+    const first = date.slice(0, 8) + '01', d = parse(first);
+    return { first, last: iso(new Date(d.getFullYear(), d.getMonth() + 1, 0)), name: MONTHS_DE[d.getMonth()] };
+  }
+  function reviewMonth() {
+    const t = todayISO();
+    return monthOf(parse(addDays(t, 1)).getDate() === 1 ? t : addDays(t.slice(0, 8) + '01', -1));
+  }
+  function findMonthReview({ first, last, name }) {
+    const named = t => t.includes(name.toLowerCase());
+    return S.entries.filter(isMonthReview).filter(e => {
+      const t = (e.title || '').toLowerCase();
+      if (named(t)) return e.date >= first && e.date <= addDays(last, 45); // nicht das gleichnamige vom Vorjahr
+      if (MONTHS_DE.some(m => t.includes(m.toLowerCase()))) return false;
+      return e.date >= addDays(last, -4) && e.date <= addDays(last, 12);
+    }).sort((a, b) => named((b.title || '').toLowerCase()) - named((a.title || '').toLowerCase()) || (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+  }
+  function monthWeeks(first, last) {
+    const ents = S.entries.filter(e => e.date <= last && e.date >= addDays(first, -6) && !isWeekReview(e) && !isMonthReview(e));
+    const L = [];
+    let n = 0;
+    for (let start = addDays(first, -parse(first).getDay()); start <= last; start = addDays(start, 7)) {
+      const days = Array.from({ length: 7 }, (_, i) => addDays(start, i)).filter(d => d <= last);
+      const top = d => Math.max(0, ...ents.filter(e => e.date === d).map(e => e.rating || 0));
+      const rates = days.map(top).filter(Boolean);
+      L.push(`\t\t- ${++n} Woche:${rates.length ? ' ' + (rates.reduce((a, b) => a + b, 0) / rates.length).toFixed(1).replace('.', ',') : ''}`);
+      [['Tage', 'good'], ['Was lief nicht so gut', 'bad'], ['Wie fühlte ich mich', 'feel'], ['Learnings:', 'learn']].forEach(([title, key]) => {
+        L.push(`\t\t\t- ${title}`);
+        days.forEach(d => {
+          const ans = ents.filter(e => e.date === d).map(e => answerAfter(e.text, DAY_Q[key])).filter(Boolean).map(a => a.replace(/\n/g, ' // ')).join(' // ');
+          L.push(`\t\t\t\t- ${WD_LONG[parse(d).getDay()]}: ${key === 'good' ? `${top(d) || '-'} // ` : ''}${ans || '-'}`);
+        });
+      });
+    }
+    return L;
+  }
+  // Vorhaben aus dem Vormonat: eigene Punkte, sonst der Fokus aus dem Claude-Feedback
+  function monthWishes(prev) {
+    const clean = l => l.replace(/^\s*[-*•]\s*(\[[ xX]\]\s*)?/, '').trim();
+    const depth = l => l.length - l.replace(/^\t+/, '').length;
+    let lines = stripAiFeedback(prev.text).split('\n');
+    let i = lines.findIndex(l => l.includes('Was will ich im nächsten Monat'));
+    const own = [];
+    if (i >= 0) for (const l of lines.slice(i + 1)) {
+      if (l.trim() && depth(l) <= depth(lines[i])) break;
+      if (clean(l)) own.push(clean(l));
+    }
+    if (own.length) return own;
+    lines = String(prev.text || '').split('\n');
+    i = lines.findIndex(l => l.startsWith('### Fokus für'));
+    const out = [];
+    if (i >= 0) for (const l of lines.slice(i + 1)) {
+      if (l.startsWith('#')) break;
+      if (clean(l)) out.push(clean(l));
+    }
+    return out;
+  }
+  // Setzt [Monat], [Folgemonat], [Vormonat] ein (das Jahr der Ziele steht fest in der Vorlage), dazu Lebensrad-Werte und Vorhaben aus dem Vormonat.
+  // Gleiche Logik wie fill_template in tools/monatsreview.py, immer beide ändern.
+  function fillMonthTemplate(body, { first, last, name }) {
+    const pm = monthOf(addDays(first, -1)), prev = findMonthReview(pm);
+    [['[Monat]', name], ['[Folgemonat]', monthOf(addDays(last, 1)).name], ['[Vormonat]', pm.name]]
+      .forEach(([k, v]) => { body = body.split(k).join(v); });
+    if (!prev) return body;
+    const norm = x => x.trim().replace(/\s+/g, ' '), old = new Map();
+    stripAiFeedback(prev.text).split('\n').forEach(l => {
+      const m = /^\s*- (.+?)\s*→\s*(?:\([^)]*\)\s*)?([0-9]+(?:[.,][0-9]+)?)/.exec(l);
+      if (m && !old.has(norm(m[1]))) old.set(norm(m[1]), m[2]);
+    });
+    return body.split('\n').flatMap(l => {
+      const m = /^\s*- (.+?)\s*→\s*$/.exec(l);
+      const line = m && old.has(norm(m[1])) ? `${l.trimEnd()} (${pm.name}: ${old.get(norm(m[1]))})` : l;
+      return l.includes('Vorhaben aus dem Vormonat umgesetzt') ? [line, ...monthWishes(prev).map(w => `\t\t- [ ] ${w}`)] : [line];
+    }).join('\n');
+  }
+  function buildMonthReview({ first, last, name }) {
+    const tpl = S.templates.find(t => /monatsrückblick/i.test(t.name || ''));
+    const lines = fillMonthTemplate((tpl && tpl.body) || '- Was ist diesen Monat alles passiert?\n- Was macht mich wirklich glücklich?\n- Was will ich im nächsten Monat ändern / verbessern / weglassen?\n- Resümee des Monats:', { first, last, name }).split('\n');
+    const weeks = monthWeeks(first, last);
+    const i = lines.findIndex(l => l.includes('diesen Monat alles passiert'));
+    let j = lines.findIndex((l, k) => k > i && /darf mir die Frage|wirklich glücklich|nächsten Monat|Resümee/i.test(l));
+    if (j < 0) j = lines.length;
+    const text = i < 0 ? [...lines, '', ...weeks] : [...lines.slice(0, i + 1), ...weeks, ...lines.slice(j)];
+    const today = todayISO(), next = addDays(last, 1);
+    return { title: `Monatsreview ${name}`, text: text.join('\n'), date: next > today ? today : next };
+  }
+  // Ein vorhandenes Review wird immer geöffnet, nie ein zweites angelegt (die Routine hängt ihr Feedback an genau eines).
+  function createMonthReview() {
+    const m = reviewMonth(), old = findMonthReview(m);
+    if (!old) {
+      const r = buildMonthReview(m);
+      const e = S.saveEntry({ date: r.date, time: '09:00', title: r.title, text: r.text, rating: null, tags: ['Monats-Review'], loc: null, photos: [] });
+      if (!$('#overlay').hidden && !ed) { $('#overlay').hidden = true; $('#overlay').innerHTML = ''; }
+      openEditor(e.id);
+      return toast(`Monatsreview ${m.name} erstellt`);
+    }
+    openEditor(old.id);
+    toast(`Monatsreview ${m.name} gibt es schon`);
+  }
+  window.TB_monthReview = { reviewMonth, findMonthReview, buildMonthReview };
 
   // ---------- Claude-Feedback zum Wochen-Review auf Knopfdruck ----------
   // Sonntags um 8 Uhr schreibt die Cloud-Routine das Feedback (plus Kalender und Aufgaben).
@@ -1909,6 +2017,7 @@
     body.scrollTop = ta.offsetTop + y - 120;
   }
   function insertTemplate(t) {
+    if (/monatsrückblick/i.test(t.name || '')) t = { ...t, body: fillMonthTemplate(t.body, reviewMonth()) };
     const ta = $('#ed-text');
     // Hat der Nutzer den Cursor nicht selbst gesetzt, kommt die Vorlage ans Ende (z.B. Abendroutine unter die Morgenroutine)
     const start = ed && ed.caretSet && ta.selectionStart != null ? ta.selectionStart : ta.value.length;
@@ -2293,6 +2402,7 @@
     'hb-new': () => openHabit(null),
     'ed-ai': () => fetchWeekFeedback(),
     'week-review': () => { if (ed) { $('#ed-tplmenu').hidden = true; closeEditor(); } createWeekReview(); },
+    'month-review': () => { if (ed) { $('#ed-tplmenu').hidden = true; closeEditor(); } createMonthReview(); },
     'hb-delete': el => { if (!confirm('Diese Gewohnheit löschen? Die bisherigen Tageswerte bleiben gespeichert.')) return; S.deleteHabit(el.dataset.id); closeSettings(); },
     'hb-step': el => {
       const h = S.habit(hbEdit); if (!h) return;
@@ -2384,7 +2494,7 @@
       const m = $('#ed-tplmenu');
       if (!m.hidden) { m.hidden = true; return; }
       const list = S.templates;
-      m.innerHTML = list.length ? list.map(t => `<button data-act="ed-tpl" data-id="${esc(t.id)}">${ms('description')}${esc(t.name)}</button>`).join('') + `<button data-act="ed-bucket">${ms('flag')}Bucket-Vorschläge einfügen</button><button data-act="week-review">${ms('task_alt')}Wochen-Review automatisch erstellen</button>` : '<p class="hint">Keine Vorlagen vorhanden. Lege sie in den Einstellungen an.</p>';
+      m.innerHTML = list.length ? list.map(t => `<button data-act="ed-tpl" data-id="${esc(t.id)}">${ms('description')}${esc(t.name)}</button>`).join('') + `<button data-act="ed-bucket">${ms('flag')}Bucket-Vorschläge einfügen</button><button data-act="week-review">${ms('task_alt')}Wochen-Review automatisch erstellen</button><button data-act="month-review">${ms('calendar_month')}Monats-Review automatisch erstellen</button>` : '<p class="hint">Keine Vorlagen vorhanden. Lege sie in den Einstellungen an.</p>';
       m.hidden = false;
     },
     'ed-tpl': el => { $('#ed-tplmenu').hidden = true; if (ed && ed.mode === 'read') setMode('edit'); const t = S.template(el.dataset.id); if (t) insertTemplate(t); },
