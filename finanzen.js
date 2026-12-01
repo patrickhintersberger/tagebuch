@@ -904,6 +904,7 @@
     pulling = true;
     localStorage.setItem('tb-bank-at', String(Date.now()));
     try {
+      await S.sync(); // erst die Eingaben der anderen Geräte holen, dann die Bank
       const mine = S.finance.filter(t => t.id && t.id.startsWith('eb-'));
       const newest = mine.reduce((m, t) => (t.date > m ? t.date : m), '');
       const since = newest ? new Date(Date.parse(newest) - 10 * 864e5).toISOString().slice(0, 10) : new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
@@ -940,10 +941,7 @@
           list.push(item);
         }
       }
-      const have = new Map(S.finance.map(f => [f.id, f]));
-      const upd = list.filter(t => have.has(t.id) && (have.get(t.id).bal !== t.bal || have.get(t.id).account !== t.account)).map(t => ({ ...have.get(t.id), bal: t.bal, account: t.account }));
-      if (upd.length) S.saveFinance(upd, true);
-      const added = S.saveFinance(list.filter(t => !have.has(t.id)), false);
+      const added = S.saveBank(list);
       localStorage.setItem('tb-bank-status', JSON.stringify({ at: Date.now(), added, accounts: data.accounts || [] }));
       return added;
     } catch (e) {

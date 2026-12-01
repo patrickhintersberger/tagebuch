@@ -795,6 +795,24 @@
       if (n) { emit(); schedulePush(); }
       return n;
     },
+    // Automatischer Bankabruf: darf Eingaben von Hand (Kategorie, Teilen, Monat …) auf anderen Geräten nie überschreiben.
+    // Beim Zusammenführen gewinnt das neuere updatedAt, deshalb bekommen neue Buchungen updatedAt 1 und geänderte
+    // Kontostände nur +1 statt der aktuellen Uhrzeit. Gelöschte Buchungen bleiben gelöscht. Ergebnis: Anzahl neuer Buchungen.
+    saveBank(list) {
+      const now = Date.now();
+      let n = 0, changed = false;
+      for (const f of list) {
+        if (!f.id || !f.date) continue;
+        const old = store.finance[f.id];
+        if (old && (old.deleted || (old.bal === f.bal && old.account === f.account))) continue;
+        if (old) store.finance[f.id] = { ...old, bal: f.bal, account: f.account, updatedAt: (old.updatedAt || 0) + 1 };
+        else { store.finance[f.id] = { ...f, createdAt: now, updatedAt: 1 }; n++; }
+        markDirty('f' + yearOf(store.finance[f.id]));
+        changed = true;
+      }
+      if (changed) { emit(); schedulePush(); }
+      return n;
+    },
     deleteFinance(id) {
       const old = store.finance[id];
       if (!old) return;
@@ -854,6 +872,11 @@
   })();
 
   window.addEventListener('online', () => sync());
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sync(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { sync(); return; }
+    // App wird verlassen: Änderungen gleich sichern und hochladen, nicht erst nach 8 Sekunden (das iPhone hält die App
+    // sonst vorher an). setTimeout, damit ein offener Eintrag in Daily vorher noch übernommen wird.
+    setTimeout(() => { saveLocal(); if (store.dirty.length) sync(); }, 0);
+  });
   setInterval(() => { if (document.visibilityState === 'visible') sync(); }, 120000);
 })();
