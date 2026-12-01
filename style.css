@@ -532,17 +532,19 @@ img.missing { opacity: .35; }
 .fin-import { cursor: pointer; }
 .fin-msg { background: var(--accent-soft); color: var(--ink); border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; font-size: 14px; }
 .fin-years, .fin-months { margin-bottom: 8px; }
-.fin-kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 12px 0 6px; }
-@media (min-width: 640px) { .fin-kpis { grid-template-columns: repeat(3, 1fr); } }
-@media (min-width: 900px) { .fin-kpis { grid-template-columns: repeat(5, 1fr); } }
-@media (min-width: 640px) { .fin-kpis.fin-worth { grid-template-columns: repeat(2, 1fr); } }
-@media (min-width: 900px) { .fin-kpis.fin-four { grid-template-columns: repeat(4, 1fr); } }
+.fin-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0 6px; }
+@media (min-width: 640px) { .fin-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 900px) { .fin-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 640px) { .fin-kpis.fin-worth { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 900px) { .fin-kpis.fin-four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .fin-kpis > div:last-child { grid-column: span 2; }
 @media (min-width: 640px) { .fin-kpis > div:last-child { grid-column: auto; } }
 .fin-kpis > div { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px 14px; display: flex; flex-direction: column; }
 .fin-kpis span { color: var(--ink-2); font-size: 13px; }
 .fin-kpis b { font-size: 21px; font-variant-numeric: tabular-nums; }
 .fin-kpis small { color: var(--ink-3); font-size: 12.5px; }
+/* Knöpfe in der Kachel umbrechen, sonst wird die Seite am Handy breiter als der Bildschirm */
+.fin-kpis .chips { flex-wrap: wrap; overflow: visible; }
 .fin-kpis .ok { color: var(--ok); } .fin-kpis .bad { color: var(--danger); }
 .fin-table table { border-collapse: collapse; font-size: 12.5px; min-width: 1060px; width: 100%; font-variant-numeric: tabular-nums; }
 .fin-table th, .fin-table td { padding: 5px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
@@ -579,6 +581,8 @@ img.missing { opacity: .35; }
 .fin-main { min-width: 0; }
 .fin-main b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fin-main small { display: block; color: var(--ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Buchungen: ganzer Text, damit z. B. mehrere Allianz-Verträge unterscheidbar sind */
+.fin-check-row .fin-main b, .fin-check-row .fin-main small, .fin-list .fin-main b, .fin-list .fin-main small { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .fin-amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fin-amt.neg { color: var(--ink); } .fin-amt.pos { color: var(--ok); }
 .fin-cat { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

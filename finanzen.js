@@ -1717,7 +1717,7 @@
         <p class="hint">Neue Bankbuchungen mit vorgeschlagener Kategorie. Stimmt sie, tippe auf den Haken, sonst wähle eine andere.</p></div>
         ${check.some(t => t.cat) ? `<button class="btn small" data-fin="check-all">${ms('check')} Alle Vorschläge passen</button>` : ''}</header>
       <div class="list">${check.map(t => `<div class="fin-row fin-check-row" data-id="${esc(t.id)}">
-        <div class="fin-main"><b>${esc(t.payee || t.text || 'Ohne Namen')}</b><small>${new Date(t.paid || t.date).toLocaleDateString('de-DE')}${fmTag(t)}${t.account ? ' · ' + esc(t.account) : ''}${t.text && t.payee ? ' · ' + esc(t.text.slice(0, 60)) : ''}</small></div>
+        <div class="fin-main"><b>${esc(t.payee || t.text || 'Ohne Namen')}</b><small>${new Date(t.paid || t.date).toLocaleDateString('de-DE')}${fmTag(t)}${t.account ? ' · ' + esc(t.account) : ''}${t.text && t.payee ? ' · ' + esc(t.text) : ''}</small></div>
         <b class="fin-amt ${t.amount < 0 ? 'neg' : 'pos'}">${eur(t.amount)}</b>
         <div class="fin-cat"><select data-fin="cat" aria-label="Kategorie"${t.cat ? '' : ' class="fin-need"'}>${t.cat ? '' : '<option value="" selected>Bitte zuordnen …</option>'}${options(t.cat).replace('<option value="">Ohne Kategorie</option>', '')}</select>${t.cat ? `<small>${how[t.how] || ''}</small><button class="fin-ok" data-fin="check-ok" aria-label="Kategorie passt" title="Passt">${ms('check')}</button>` : ''}</div>
       </div>`).join('')}</div></section>`;
