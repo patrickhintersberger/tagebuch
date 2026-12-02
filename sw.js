@@ -2,12 +2,12 @@
 // Beim Installieren wird die ganze App samt Bibliotheken und Schriften auf dem Gerät abgelegt.
 // Eigene Dateien kommen zuerst aus dem Netz (damit Updates sofort ankommen), aber nur, wenn das Netz
 // schnell antwortet; sonst sofort aus dem Zwischenspeicher. Bibliotheken und Schriften kommen direkt aus dem Zwischenspeicher.
-const CACHE = 'tagebuch-v150';
+const CACHE = 'tagebuch-v152';
 const LIBS = ['cdnjs.cloudflare.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 const SHELL = ['index.html', 'app.js', 'store.js', 'finanzen.js', 'identitaet.js', 'freigabe.js', 'rubbelkarte.js', 'config.js', 'sperre.js', 'style.css', 'geo.js', 'mediabunny.min.js', 'manifest.webmanifest',
   'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png',
   'finanzen.html', 'fin-app.js', 'fin-konten.js', 'fin-extra.js', 'gruppen.js', 'fin-gruppen.js', 'gruppe.html', 'fin-sw.js', 'fin.webmanifest', 'fin-icon.svg', 'fin-icon-180.png', 'fin-icon-192.png', 'fin-icon-512.png', 'fin-icon-maskable-512.png',
-  'vermietung.html', 'vermietung.js', 'vm-plus.js', 'vm-kalk.js', 'vm-sw.js', 'vm.webmanifest', 'vm-icon.svg', 'vm-icon-180.png', 'vm-icon-192.png', 'vm-icon-512.png', 'vm-icon-maskable-512.png'];
+  'vermietung.html', 'vermietung.js', 'vm-plus.js', 'vm-rank.js', 'vm-akte.js', 'vm-verkauf.js', 'vm-kalk.js', 'vm-sw.js', 'vm.webmanifest', 'vm-icon.svg', 'vm-icon-180.png', 'vm-icon-192.png', 'vm-icon-512.png', 'vm-icon-maskable-512.png'];
 const NET_WAIT = 1500; // so lange auf das Netz warten (ganze Datei), wenn eine gespeicherte Fassung da ist
 
 // Eigene Dateien ohne ?v=… ablegen, damit immer genau eine (die neueste) Fassung im Speicher liegt.

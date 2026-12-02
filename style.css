@@ -1395,3 +1395,86 @@ span.fin-amt { display: flex; flex-direction: column; align-items: flex-end; fle
   .rb-pick { flex-wrap: wrap; }
   .rb-pick .btn { width: 100%; }
 }
+
+/* Vermietung: Ranking und Marktwert (vm-rank.js) */
+.vr-list { display: grid; gap: 12px; margin: 12px 0; }
+@media (min-width: 900px) { .vr-list { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); } }
+.vr-card { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px 16px; min-width: 0; }
+.vr-card header { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.vr-card header > div { flex: 1; min-width: 0; }
+.vr-card h4 { margin: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vr-card header small { color: var(--ink-2); font-size: 12.5px; }
+.vr-rank { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--line); font-size: 15px; }
+.vr-list .vr-card:first-child .vr-rank { background: var(--ok); color: #fff; }
+.vr-tag { flex: none; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 99px; background: var(--line); color: var(--ink-2); white-space: nowrap; }
+.vr-tag.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.vr-tag.mid { background: color-mix(in srgb, #f59e0b 18%, transparent); color: #b45309; }
+.vr-tag.bad { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.vr-big, .vr-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin: 6px 0; }
+.vr-split { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-top: 8px; border-top: 1px solid var(--line); }
+.vr-big > div, .vr-split > div { display: flex; flex-direction: column; min-width: 0; }
+.vr-big span, .vr-split span { font-size: 12.5px; color: var(--ink-2); }
+.vr-big b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.vr-split b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.vr-split small { font-size: 12px; color: var(--ink-2); }
+.vr-big .pos, .vr-split .pos { color: var(--ok); }
+.vr-big .neg, .vr-split .neg { color: var(--danger); }
+.vr-est b { font-size: 18px; }
+.vr-table th.l, .vr-table td.l, .ct-table td.l, .ct-table th.l { text-align: left; }
+.vr-sort { cursor: pointer; user-select: none; }
+.vr-sort:hover { color: var(--accent, inherit); }
+.vr-act { white-space: nowrap; }
+.vr-how p { margin: 4px 0 8px; font-size: 14.5px; line-height: 1.45; }
+.vp-inline select { height: 34px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); padding: 0 8px; font: inherit; }
+@media (max-width: 560px) { .vr-split { grid-template-columns: repeat(2, minmax(0, 1fr)); } .vr-big b { font-size: 19px; } }
+
+/* Vermietung: Objektakte und Verkaufs-CRM (vm-akte.js, vm-verkauf.js) */
+.va-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 8px 0 12px; }
+.va-pics figure { margin: 0; min-width: 0; }
+.va-pic { display: block; width: 100%; aspect-ratio: 4 / 3; padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--line); cursor: zoom-in; }
+.va-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.va-pics figcaption { display: flex; align-items: center; gap: 6px; font-size: 12.5px; margin-top: 4px; overflow: hidden; }
+.va-pics figcaption .icon-btn { margin-left: auto; flex: none; }
+.va-upload { cursor: pointer; }
+.va-light { position: fixed; inset: 0; z-index: 1000; background: rgba(0, 0, 0, .86); display: grid; place-items: center; padding: 16px; cursor: zoom-out; }
+.va-light img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; background: #fff; }
+.va-light .icon-btn { position: absolute; top: 12px; right: 12px; color: #fff; }
+.va-leads { display: grid; gap: 10px; margin: 12px 0; }
+@media (min-width: 900px) { .va-leads { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); } }
+.va-lead { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px 14px; min-width: 0; }
+.va-lead.off { opacity: .6; }
+.va-lead header { display: flex; align-items: flex-start; gap: 10px; }
+.va-lead header > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.va-lead header small { color: var(--ink-2); font-size: 12.5px; }
+.va-stage { height: 32px; border-radius: 99px; border: 1px solid var(--line); background: var(--line); color: var(--ink); padding: 0 10px; font: inherit; font-size: 13px; font-weight: 600; max-width: 55%; }
+.va-stage.s-angebot, .va-stage.s-notar, .va-stage.s-verkauf { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.va-stage.s-termin, .va-stage.s-besichtigt { background: color-mix(in srgb, #3b82f6 18%, transparent); color: #3b82f6; }
+.va-stage.s-abgesagt { color: var(--danger); }
+.va-lead-facts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0; font-size: 14px; }
+.va-lead-facts span { display: inline-flex; align-items: center; gap: 4px; }
+.va-lead-facts .ok { color: var(--ok); }
+.va-note input { flex: 1 1 160px; }
+.va-notes { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13.5px; max-height: 160px; overflow: auto; }
+.va-notes li { padding: 4px 0; border-top: 1px solid var(--line); }
+.va-notes small { color: var(--ink-2); margin-right: 6px; }
+.va-filter { margin: 10px 0; }
+
+/* Exposé (vm-akte.js) */
+.va-expose h1 { font-size: 24px; margin: 14px 0 2px; }
+.va-expose h2 { font-size: 16px; margin: 18px 0 6px; padding-bottom: 4px; border-bottom: 2px solid var(--accent, #e07a2f); }
+.va-expose p { margin: 0 0 8px; line-height: 1.5; }
+.va-ex-where { color: var(--ink-2); }
+.va-ex-hero { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: var(--line); display: block; }
+.va-ex-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin: 14px 0; padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.va-ex-facts div { display: flex; flex-direction: column; }
+.va-ex-facts span { font-size: 12px; color: var(--ink-2); }
+.va-ex-gal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.va-ex-gal img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: var(--line); }
+.va-ex-plans img { width: 100%; max-height: 240mm; object-fit: contain; display: block; margin-bottom: 10px; }
+.va-ex-small { font-size: 11px; margin-top: 18px; }
+@media (max-width: 560px) { .va-ex-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media print {
+  .va-expose { color: #111; }
+  .va-ex-plans { break-before: page; }
+  .va-ex-gal img, .va-ex-hero { break-inside: avoid; }
+}
