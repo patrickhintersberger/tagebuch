@@ -1369,6 +1369,10 @@ span.fin-amt { display: flex; flex-direction: column; align-items: flex-end; fle
 .rb-svg.zoomed { touch-action: none; cursor: grab; }
 .rb-svg path, .rb-svg circle { stroke: #101a27; stroke-width: .5px; vector-effect: non-scaling-stroke; cursor: pointer; transition: fill .25s; }
 .rb-svg .sel { stroke: #fff; stroke-width: 1.5px; }
+.rb-svg .rb-pop { pointer-events: none; filter: drop-shadow(0 8px 14px rgba(0,0,0,.55)); }
+.rb-svg .rb-pop path { stroke: rgba(255,255,255,.85); stroke-width: 1px; transition: none; }
+.rb-svg .rb-pop circle, .rb-svg .rb-pop ellipse { stroke: none; vector-effect: none; cursor: default; transition: none; }
+.rb-svg .rb-pop.rb-shine { filter: drop-shadow(0 0 10px rgba(255,236,170,.9)) drop-shadow(0 8px 14px rgba(0,0,0,.55)); }
 .rb-tools { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
 .rb-tools button { width: 36px; height: 36px; display: grid; place-items: center; border: 0; border-radius: 10px; background: rgba(255,255,255,.14); color: #fff; }
 .rb-sel { min-height: 60px; display: flex; align-items: center; margin: 12px 2px 16px; }

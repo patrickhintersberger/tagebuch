@@ -105,7 +105,8 @@
     const list = [...lands.values()];
     const wrap = document.createElement('div');
     wrap.innerHTML = `<svg class="rb-svg" viewBox="0 0 ${W} ${H}" role="group" aria-label="Weltkarte zum Freirubbeln">
-      <defs><linearGradient id="rb-foil" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${W}" y2="${H}">${stops.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join('')}</linearGradient></defs>
+      <defs><linearGradient id="rb-foil" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="${W}" y2="${H}">${stops.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join('')}</linearGradient>
+        <radialGradient id="rb-coin" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff6d2"/><stop offset=".45" stop-color="#f0cf6e"/><stop offset=".8" stop-color="#c8962e"/><stop offset="1" stop-color="#9a6d22"/></radialGradient></defs>
       <g class="rb-lands">${list.map(c => `<path data-cc="${c.cc}" fill="url(#rb-foil)" fill-rule="evenodd" d="${c.d}"><title>${esc(c.name)}</title></path>`).join('')}</g>
       <g class="rb-dots">${list.filter(c => c.dot).map(c => `<circle data-cc="${c.cc}" fill="url(#rb-foil)" cx="${c.dot[0].toFixed(1)}" cy="${c.dot[1].toFixed(1)}" r="${c.cont === REST ? 1.3 : 2.2}"><title>${esc(c.name)}</title></circle>`).join('')}</g>
     </svg>`;
@@ -221,32 +222,122 @@
   }
 
   // ---------- Freirubbeln ----------
-  // Eine Zickzack-Linie frisst sich durch die Folie, darunter liegt schon die Farbe des Landes.
+  // Das Land springt groß in die Mitte, eine Münze rubbelt im Zickzack die Folie weg (darunter liegt schon
+  // die Farbe des Landes), Goldstaub fliegt, dann schrumpft das Land zurück an seinen Platz.
+  const ease = {
+    outBack: (t, k = 1.4) => 1 + (k + 1) * (t - 1) ** 3 + k * (t - 1) ** 2,
+    inOut: t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2,
+  };
   function scratch(cc, done) {
     const el = $(`.rb-lands [data-cc="${cc}"]`, svg);
-    if (!el || lands.get(cc).dot || matchMedia('(prefers-reduced-motion: reduce)').matches || !el.animate) return done();
-    const box = el.getBBox(), NS = 'http://www.w3.org/2000/svg';
-    const step = Math.max(box.width, box.height) / 12;
-    const line = [];
-    for (let y = box.y - step, i = 0; y < box.y + box.height + step; y += step, i++) line.push(`${i % 2 ? box.x - step : box.x + box.width + step},${y}`, `${i % 2 ? box.x + box.width + step : box.x - step},${y + step}`);
-    const under = el.cloneNode(false);
-    under.style.fill = shade(lands.get(cc));
-    under.removeAttribute('data-cc');
-    el.before(under);
-    const mask = document.createElementNS(NS, 'mask');
-    mask.id = 'rb-mask';
-    mask.setAttribute('maskUnits', 'userSpaceOnUse');
-    Object.entries({ x: box.x - step, y: box.y - step, width: box.width + 2 * step, height: box.height + 2 * step }).forEach(([k, v]) => mask.setAttribute(k, v));
-    mask.innerHTML = `<rect x="${box.x - step}" y="${box.y - step}" width="${box.width + 2 * step}" height="${box.height + 2 * step}" fill="#fff"/><polyline points="${line.join(' ')}" fill="none" stroke="#000" stroke-width="${step * 1.5}" stroke-linecap="round" stroke-linejoin="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/>`;
-    $('defs', svg).appendChild(mask);
-    el.setAttribute('mask', 'url(#rb-mask)');
-    if (navigator.vibrate) navigator.vibrate(15);
-    $('polyline', mask).animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 850, easing: 'ease-in-out', fill: 'forwards' }).onfinish = () => {
-      el.removeAttribute('mask');
-      mask.remove();
-      under.remove();
-      done();
+    if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches || !window.requestAnimationFrame) return done();
+    const NS = 'http://www.w3.org/2000/svg', c = lands.get(cc);
+    const mk = (tag, attrs = {}) => { const n = document.createElementNS(NS, tag); Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v)); return n; };
+    const box = el.getBBox(), cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    const size = Math.max(box.width, box.height, .5);
+    const vh = vb.w * H / W, vcx = vb.x + vb.w / 2, vcy = vb.y + vh / 2;
+    const S = clamp(.5 * Math.min(vb.w, vh) / size, 1.15, 80);
+    const lnS = Math.log(S);
+
+    // Zickzack-Bahn der Münze über dem Land
+    const step = size / 7, pts = [];
+    for (let y = box.y - step / 2, i = 0; y < box.y + box.height + step; y += step, i++) {
+      pts.push([i % 2 ? box.x + box.width + step / 2 : box.x - step / 2, y]);
+      pts.push([i % 2 ? box.x - step / 2 : box.x + box.width + step / 2, y + step / 2]);
+    }
+    const segs = [];
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); segs.push([len, l]); len += l; }
+    const at = p => {
+      const d = p * len;
+      let i = segs.findIndex(([s0, l]) => d <= s0 + l);
+      if (i < 0) i = segs.length - 1;
+      const f = segs[i][1] ? (d - segs[i][0]) / segs[i][1] : 0, a = pts[i], b = pts[i + 1];
+      return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
     };
+
+    // Bühne: eigene Gruppe ganz oben, das Original ist so lange unsichtbar
+    const hidden = $$(`[data-cc="${cc}"]`, svg);
+    hidden.forEach(n => { n.style.visibility = 'hidden'; });
+    const g = mk('g', { class: 'rb-pop' });
+    const under = el.cloneNode(false), foil = el.cloneNode(false);
+    [under, foil].forEach(n => { n.removeAttribute('data-cc'); n.removeAttribute('class'); n.style.visibility = ''; });
+    under.style.fill = shade(c);
+    foil.style.fill = '';
+    const pad = step;
+    const mask = mk('mask', { id: 'rb-mask', maskUnits: 'userSpaceOnUse', x: box.x - pad * 2, y: box.y - pad * 2, width: box.width + pad * 4, height: box.height + pad * 4 });
+    mask.appendChild(mk('rect', { x: box.x - pad * 2, y: box.y - pad * 2, width: box.width + pad * 4, height: box.height + pad * 4, fill: '#fff' }));
+    const track = mk('polyline', { points: pts.map(q => q.join(',')).join(' '), fill: 'none', stroke: '#000', 'stroke-width': step * 1.25, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', pathLength: 1, 'stroke-dasharray': 1, 'stroke-dashoffset': 1 });
+    mask.appendChild(track);
+    $('defs', svg).appendChild(mask);
+    foil.setAttribute('mask', 'url(#rb-mask)');
+    const dust = mk('g');
+    const r = step * .85;
+    const coin = mk('g', { class: 'rb-coin', opacity: 0 });
+    coin.innerHTML = `<ellipse cx="${r * .18}" cy="${r * .28}" rx="${r}" ry="${r * .92}" fill="rgba(0,0,0,.35)"/>
+      <circle r="${r}" fill="url(#rb-coin)" style="stroke:#8a6220;stroke-width:${r * .08}px"/>
+      <circle r="${r * .74}" fill="none" style="stroke:#a87a30;stroke-width:${r * .06}px" stroke-dasharray="${r * .08} ${r * .06}"/>
+      <text y="${r * .32}" text-anchor="middle" font-size="${r * .95}" font-weight="700" fill="#8a6220">€</text>
+      <ellipse cx="${-r * .35}" cy="${-r * .4}" rx="${r * .32}" ry="${r * .16}" fill="rgba(255,255,255,.7)" transform="rotate(-35 ${-r * .35} ${-r * .4})"/>`;
+    g.append(under, foil, dust, coin);
+    svg.appendChild(g);
+
+    const T_GROW = 520, T_RUB = 1300, T_HOLD = 220, T_SHRINK = 560;
+    const total = T_GROW + T_RUB + T_HOLD + T_SHRINK;
+    const flecks = [];
+    let t0 = null, lastFleck = 0, buzzed = false;
+    const place = (k, m) => {
+      // k: 0 = an Ort und Stelle, 1 = groß in der Mitte. m: Anteil der Verschiebung zur Mitte
+      const s = Math.exp(lnS * k), tx = cx + (vcx - cx) * m, ty = cy + (vcy - cy) * m;
+      g.setAttribute('transform', `translate(${tx} ${ty}) scale(${s}) translate(${-cx} ${-cy})`);
+    };
+    const frame = now => {
+      if (t0 === null) t0 = now;
+      const t = now - t0;
+      if (t < T_GROW) {
+        const e = ease.outBack(t / T_GROW, 1.1);
+        place(e, ease.inOut(Math.min(1, t / T_GROW)));
+      } else if (t < T_GROW + T_RUB) {
+        place(1, 1);
+        const p = ease.inOut((t - T_GROW) / T_RUB);
+        track.setAttribute('stroke-dashoffset', 1 - p);
+        const [x, y] = at(p), wob = Math.sin(t / 45);
+        coin.setAttribute('opacity', Math.min(1, (t - T_GROW) / 120, (T_GROW + T_RUB - t) / 140));
+        coin.setAttribute('transform', `translate(${x} ${y}) rotate(${-28 + wob * 10}) scale(1 ${.86 + wob * .08})`);
+        if (t - lastFleck > 28) {
+          lastFleck = t;
+          for (let i = 0; i < 2; i++) {
+            const n = mk('circle', { r: step * (.05 + Math.random() * .09), cx: x, cy: y, fill: Math.random() < .5 ? '#f4e4ae' : '#bd9140' });
+            dust.appendChild(n);
+            const a = Math.random() * Math.PI * 2, v = step * (.012 + Math.random() * .025);
+            flecks.push({ n, x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - step * .01, born: t });
+          }
+        }
+      } else if (t < T_GROW + T_RUB + T_HOLD) {
+        track.setAttribute('stroke-dashoffset', 0);
+        coin.setAttribute('opacity', 0);
+        if (!buzzed) { buzzed = true; if (navigator.vibrate) navigator.vibrate([20, 40, 30]); g.classList.add('rb-shine'); }
+        place(1 + .06 * Math.sin((t - T_GROW - T_RUB) / T_HOLD * Math.PI), 1);
+      } else {
+        const q = Math.min(1, (t - T_GROW - T_RUB - T_HOLD) / T_SHRINK);
+        const e = ease.outBack(q, 1.0);
+        place(1 - e, 1 - ease.inOut(q));
+      }
+      for (let i = flecks.length - 1; i >= 0; i--) {
+        const f = flecks[i], age = t - f.born;
+        f.vy += step * .0009; f.x += f.vx * 16; f.y += f.vy * 16;
+        f.n.setAttribute('cx', f.x); f.n.setAttribute('cy', f.y);
+        f.n.setAttribute('opacity', Math.max(0, 1 - age / 650));
+        if (age > 650) { f.n.remove(); flecks.splice(i, 1); }
+      }
+      if (t < total) return requestAnimationFrame(frame);
+      done();
+      hidden.forEach(n => { n.style.visibility = ''; });
+      g.remove();
+      mask.remove();
+    };
+    if (navigator.vibrate) navigator.vibrate(15);
+    requestAnimationFrame(frame);
   }
 
   // ---------- Ansicht ----------
